@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>63시티 셔틀</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="63셔틀">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="theme-color" content="#FBFAF6" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#15130F" media="(prefers-color-scheme: dark)">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;700&family=IBM+Plex+Mono:wght@500;600&display=swap">
+<style>
+  :root {
+    --bg: #FBFAF6;
+    --surface: #FFFFFF;
+    --surface-2: #F3F0E8;
+    --ink: #1C1A15;
+    --muted: #6E675C;
+    --line: #E4DFD3;
+    --accent: #B07D2B;
+    --accent-ink: #FFFFFF;
+    --accent-soft: #F6ECD9;
+    --dim: #B5AFA2;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #15130F;
+      --surface: #1F1C16;
+      --surface-2: #28241C;
+      --ink: #EDE8DE;
+      --muted: #A49B8A;
+      --line: #383325;
+      --accent: #D9A94A;
+      --accent-ink: #1C1A15;
+      --accent-soft: #332B1A;
+      --dim: #5C564A;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #15130F;
+    --surface: #1F1C16;
+    --surface-2: #28241C;
+    --ink: #EDE8DE;
+    --muted: #A49B8A;
+    --line: #383325;
+    --accent: #D9A94A;
+    --accent-ink: #1C1A15;
+    --accent-soft: #332B1A;
+    --dim: #5C564A;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: "IBM Plex Sans KR", "Apple SD Gothic Neo", sans-serif;
+    line-height: 1.5;
+  }
+  main {
+    max-width: 640px;
+    margin: 0 auto;
+    padding: calc(24px + env(safe-area-inset-top)) 16px calc(64px + env(safe-area-inset-bottom));
+  }
+
+  header { display: flex; align-items: baseline; gap: 10px; margin-bottom: 20px; }
+  header h1 { font-size: 20px; font-weight: 700; margin: 0; }
+  header .sub { font-size: 13px; color: var(--muted); }
+
+  .next {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-top: 4px solid var(--accent);
+    border-radius: 10px;
+    padding: 18px 20px;
+    margin-bottom: 28px;
+  }
+  .next .route {
+    display: inline-block;
+    font-size: 12px; font-weight: 700; letter-spacing: 0.06em;
+    color: var(--accent);
+    background: var(--accent-soft);
+    border-radius: 4px;
+    padding: 2px 8px;
+    margin-bottom: 10px;
+  }
+  .next .big { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+  .next .time {
+    font-family: "IBM Plex Mono", monospace;
+    font-weight: 600; font-size: 44px; line-height: 1;
+    font-variant-numeric: tabular-nums;
+  }
+  .next .count { font-size: 16px; font-weight: 500; color: var(--muted); }
+  .next .stop { font-size: 13px; color: var(--muted); margin-top: 10px; }
+
+  h2 {
+    font-size: 14px; font-weight: 700;
+    letter-spacing: 0.04em;
+    margin: 32px 0 4px;
+  }
+  .note { font-size: 12.5px; color: var(--muted); margin: 0 0 12px; }
+
+  .hours { display: flex; flex-direction: column; gap: 6px; }
+  .hour-row { display: flex; gap: 10px; align-items: flex-start; }
+  .hour-label {
+    flex: 0 0 34px;
+    font-family: "IBM Plex Mono", monospace;
+    font-weight: 600; font-size: 14px;
+    color: var(--muted);
+    padding-top: 7px;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+  .mins { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip {
+    font-family: "IBM Plex Mono", monospace;
+    font-weight: 500; font-size: 14px;
+    font-variant-numeric: tabular-nums;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 5px 9px;
+  }
+  .chip.past { color: var(--dim); border-color: transparent; background: transparent; }
+  .chip.next-dep {
+    background: var(--accent); color: var(--accent-ink);
+    border-color: var(--accent); font-weight: 600;
+  }
+
+  details {
+    margin-top: 36px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--surface);
+  }
+  summary {
+    cursor: pointer;
+    padding: 12px 16px;
+    font-size: 14px; font-weight: 700;
+  }
+  summary:focus-visible, .chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .detail-body { padding: 0 16px 16px; }
+  .detail-body h3 { font-size: 13px; font-weight: 700; margin: 18px 0 6px; }
+  .detail-body p { font-size: 12.5px; color: var(--muted); margin: 4px 0; }
+  .table-wrap { overflow-x: auto; }
+  table {
+    border-collapse: collapse;
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+    min-width: 420px;
+  }
+  th, td {
+    border: 1px solid var(--line);
+    padding: 5px 10px;
+    text-align: center;
+    font-family: "IBM Plex Mono", monospace;
+    white-space: nowrap;
+  }
+  th { font-family: "IBM Plex Sans KR", sans-serif; font-weight: 700; background: var(--surface-2); }
+
+  footer { margin-top: 28px; font-size: 12px; color: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>63시티 셔틀</h1>
+    <span class="sub">여의나루 기준</span>
+  </header>
+
+  <section class="next" aria-live="polite">
+    <span class="route">여의나루 → 63시티</span>
+    <div class="big">
+      <span class="time" id="next-time">--:--</span>
+      <span class="count" id="next-count"></span>
+    </div>
+    <div class="stop" id="next-stop"></div>
+  </section>
+
+  <h2>여의나루 출발 · 63시티 방면</h2>
+  <p class="note">07–09시 출근 셔틀은 여의나루역 삼부아파트 6동 앞, 09시 이후 순환 셔틀은 여의나루 정류장 승차</p>
+  <div class="hours" id="main-hours"></div>
+
+  <h2>63시티 출발 · 여의나루 방면 (퇴근)</h2>
+  <p class="note">19:15 · 19:30은 야간 순환 (대방 → 샛강 → 여의도 → 여의나루역)</p>
+  <div class="hours" id="return-hours"></div>
+
+  <details>
+    <summary>전체 시간표 (샛강 · 순환 · 야간)</summary>
+    <div class="detail-body">
+      <h3>출근 · 샛강 노선 (샛강역 여의교 북단 승차)</h3>
+      <div class="table-wrap"><table>
+        <tr><th>07시</th><td>30</td><td>35</td><td>40</td><td>45</td><td>49</td><td>53</td><td>57</td></tr>
+        <tr><th>08시</th><td>01</td><td>05</td><td>09</td><td>13</td><td>17</td><td>21</td><td>25</td><td>30</td><td>35</td><td>40</td><td>45</td><td>50</td><td>55</td><td>09:00</td></tr>
+      </table></div>
+
+      <h3>주간 순환 셔틀 (63빌딩 → 대방 → 샛강 → 여의도 → 여의나루)</h3>
+      <div class="table-wrap"><table>
+        <tr><th>시간</th><th>63빌딩</th><th>대방</th><th>샛강</th><th>여의도</th><th>여의나루</th></tr>
+        <tr><th>09</th><td>28 · 58</td><td>30</td><td>33</td><td>36</td><td>00 · 40</td></tr>
+        <tr><th>10–16</th><td>28 · 58</td><td>00 · 30</td><td>03 · 33</td><td>06 · 36</td><td>10 · 40</td></tr>
+        <tr><th>17</th><td>10</td><td>00 · 12</td><td>03 · 15</td><td>06 · 19</td><td>10 · 23</td></tr>
+      </table></div>
+
+      <h3>퇴근 · 대방/샛강 노선</h3>
+      <div class="table-wrap"><table>
+        <tr><th>17시</th><td>40</td><td>50</td></tr>
+        <tr><th>18시</th><td>00</td><td>07</td><td>14</td><td>21</td><td>28</td><td>35</td><td>42</td><td>50</td><td>19:00</td></tr>
+      </table></div>
+
+      <h3>야간 순환 셔틀</h3>
+      <p>19:15 · 19:30 — 대방 → 샛강 → 여의도 → 여의나루역 순환버스</p>
+    </div>
+  </details>
+
+  <footer>원본: 63시티 셔틀버스 운행 시간표 이미지 기준</footer>
+</main>
+
+<script>
+  // 여의나루 → 63시티 출발 시각 (출근 셔틀 + 주간 순환 여의나루 정류장)
+  const MAIN = [
+    "07:30","07:37","07:44","07:50","07:55",
+    "08:00","08:05","08:10","08:15","08:20","08:25","08:30","08:35","08:44","08:51",
+    "09:00","09:40",
+    "10:10","10:40","11:10","11:40","12:10","12:40","13:10","13:40",
+    "14:10","14:40","15:10","15:40","16:10","16:40","17:10","17:23"
+  ];
+  const RETURN = [
+    "17:40","17:50",
+    "18:00","18:07","18:14","18:21","18:28","18:35","18:42","18:50",
+    "19:00","19:15","19:30"
+  ];
+  const toMin = t => +t.slice(0,2) * 60 + +t.slice(3);
+
+  function renderHours(el, times) {
+    const byHour = {};
+    for (const t of times) (byHour[t.slice(0,2)] ??= []).push(t);
+    el.innerHTML = Object.entries(byHour).map(([h, ts]) =>
+      `<div class="hour-row"><span class="hour-label">${h}</span><span class="mins">` +
+      ts.map(t => `<span class="chip" data-t="${t}">${t.slice(3)}</span>`).join("") +
+      `</span></div>`).join("");
+  }
+  renderHours(document.getElementById("main-hours"), MAIN);
+  renderHours(document.getElementById("return-hours"), RETURN);
+
+  function tick() {
+    const d = new Date();
+    const now = d.getHours() * 60 + d.getMinutes();
+    const next = MAIN.find(t => toMin(t) >= now);
+    const timeEl = document.getElementById("next-time");
+    const countEl = document.getElementById("next-count");
+    const stopEl = document.getElementById("next-stop");
+
+    if (next) {
+      const diff = toMin(next) - now;
+      timeEl.textContent = next;
+      countEl.textContent = diff === 0 ? "지금 출발" : `${diff}분 뒤 출발`;
+      stopEl.textContent = toMin(next) <= toMin("09:00")
+        ? "승차: 여의나루역 삼부아파트 6동 앞"
+        : "승차: 여의나루 정류장 (순환 셔틀)";
+    } else {
+      timeEl.textContent = "--:--";
+      countEl.textContent = "오늘 운행 종료";
+      stopEl.textContent = "내일 첫차 07:30 · 여의나루역 삼부아파트 6동 앞";
+    }
+
+    document.querySelectorAll("#main-hours .chip").forEach(c => {
+      c.classList.toggle("past", toMin(c.dataset.t) < now);
+      c.classList.toggle("next-dep", c.dataset.t === next);
+    });
+    document.querySelectorAll("#return-hours .chip").forEach(c => {
+      c.classList.toggle("past", toMin(c.dataset.t) < now);
+    });
+  }
+  tick();
+  setInterval(tick, 30000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) tick(); });
+
+  if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js");
+</script>
+</body>
+</html>
