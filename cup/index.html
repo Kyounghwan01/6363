@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>컵 쌓기 채점</title>
+<style>
+  body{font-family:system-ui;margin:0;padding:12px;background:#111;color:#eee}
+  canvas{max-width:100%;touch-action:manipulation;display:block;margin-top:8px}
+  #score{font-size:2.2em;font-weight:bold}
+  input[type=file]{font-size:1em}
+</style>
+<input type="file" accept="image/*" capture="environment" id="file">
+<label><input type="checkbox" id="mirror" checked> 좌우 반전 허용</label>
+<button id="reset">기준점 다시 찍기</button>
+<p id="msg">사진을 찍거나 선택하세요</p>
+<div id="score"></div>
+<canvas id="c"></canvas>
+<script>
+// 정답 (위→아래, 왼→오). R=빨강 G=초록 W=흰색
+const ANS = ['R', 'G', 'R', 'WG', 'GRW', 'RWWG', 'WGRGR', 'GRWRGW', 'RWGGWRW'];
+// ponytail: 흰색 판정 채도 기준. 흰 컵이 빨강/초록으로 잡히면 올리고, 연한 색 컵이 흰색으로 잡히면 내림
+const SAT_WHITE = 0.3;
+
+// 컵 좌표 (u: 가운데 기준 컵 단위, v: 층. 탑 꼭대기 -3, 맨 아래 5)
+const cups = ANS.flatMap((row, j) => [...row].map((a, i) => ({ u: i - (row.length - 1) / 2, v: j - 3, a })));
+const key = (u, v) => u + ',' + v;
+const ansAt = Object.fromEntries(cups.map(c => [key(c.u, c.v), c.a]));
+const mirrorAns = c => ansAt[key(-c.u, c.v)];
+
+const $ = id => document.getElementById(id), c = $('c'), ctx = c.getContext('2d', { willReadFrequently: true });
+const COL = { R: '#e55', G: '#6a3', W: '#fff' };
+let img, taps = [], det = [];
+
+// 탭 3개(맨 위, 왼쪽 아래, 오른쪽 아래) → 각 컵 중심 픽셀 (아핀 변환이라 기울어진 사진도 됨)
+function pos({ u, v }) {
+  const [T, L, R] = taps, mx = (L[0] + R[0]) / 2, my = (L[1] + R[1]) / 2;
+  const ex = [(R[0] - L[0]) / 6, (R[1] - L[1]) / 6], ey = [(T[0] - mx) / -8, (T[1] - my) / -8];
+  return [mx + u * ex[0] + (v - 5) * ey[0], my + u * ex[1] + (v - 5) * ey[1]];
+}
+
+function sample(x, y, r) {
+  const d = ctx.getImageData(x - r, y - r, 2 * r, 2 * r).data;
+  let R = 0, G = 0, B = 0;
+  for (let i = 0; i < d.length; i += 4) { R += d[i]; G += d[i + 1]; B += d[i + 2]; }
+  const mx = Math.max(R, G, B), mn = Math.min(R, G, B);
+  return mx && (mx - mn) / mx < SAT_WHITE ? 'W' : G > R ? 'G' : 'R';
+}
+
+function circle(x, y, r, fill, stroke) {
+  ctx.beginPath(); ctx.arc(x, y, r, 0, 7);
+  ctx.fillStyle = fill; ctx.fill();
+  if (stroke) { ctx.lineWidth = Math.max(3, r / 4); ctx.strokeStyle = stroke; ctx.stroke(); }
+}
+
+function draw() {
+  ctx.drawImage(img, 0, 0, c.width, c.height);
+  if (taps.length < 3) {
+    taps.forEach(([x, y]) => circle(x, y, 8, '#ff0'));
+    $('msg').textContent = ['① 맨 위 컵 가운데를 탭', '② 맨 아래 줄 왼쪽 끝 컵 가운데를 탭', '③ 맨 아래 줄 오른쪽 끝 컵 가운데를 탭'][taps.length];
+    $('score').textContent = '';
+    return;
+  }
+  const P = cups.map(pos), r = Math.hypot(taps[2][0] - taps[1][0], taps[2][1] - taps[1][1]) / 6;
+  if (!det.length) det = P.map(([x, y]) => sample(Math.round(x), Math.round(y), Math.max(1, Math.round(r * 0.15))));
+
+  const s1 = cups.filter((cu, i) => det[i] === cu.a).length;
+  const s2 = cups.filter((cu, i) => det[i] === mirrorAns(cu)).length;
+  const mir = $('mirror').checked && s2 > s1;
+  P.forEach(([x, y], i) => {
+    const want = mir ? mirrorAns(cups[i]) : cups[i].a;
+    circle(x, y, r * 0.3, COL[det[i]], det[i] === want ? '#0f0' : '#f00');
+  });
+  $('score').textContent = `${mir ? s2 : s1} / ${cups.length}점` + (mir ? ' (좌우 반전 기준)' : '');
+  $('msg').textContent = '초록 테두리=정답, 빨강 테두리=오답. 색 인식이 틀렸으면 그 컵을 탭해서 수정';
+}
+
+$('file').onchange = e => {
+  const f = e.target.files[0];
+  if (!f) return;
+  img = new Image();
+  img.onload = () => {
+    const k = Math.min(1, 1600 / Math.max(img.width, img.height));
+    c.width = img.width * k; c.height = img.height * k;
+    taps = []; det = []; draw();
+  };
+  img.src = URL.createObjectURL(f);
+};
+
+c.onclick = e => {
+  if (!img) return;
+  const b = c.getBoundingClientRect(), x = (e.clientX - b.left) * c.width / b.width, y = (e.clientY - b.top) * c.height / b.height;
+  if (taps.length < 3) { taps.push([x, y]); return draw(); }
+  const P = cups.map(pos), dist = p => Math.hypot(p[0] - x, p[1] - y);
+  const i = P.reduce((bi, p, j) => dist(p) < dist(P[bi]) ? j : bi, 0);
+  det[i] = { R: 'G', G: 'W', W: 'R' }[det[i]];
+  draw();
+};
+$('mirror').onchange = () => img && taps.length === 3 && draw();
+$('reset').onclick = () => { taps = []; det = []; img && draw(); };
+</script>
