@@ -85,6 +85,8 @@
   .wide { grid-column: 1 / -1; }
   .opt { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
   .opt label { display: flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; }
+  .fix { justify-content: flex-start; gap: 20px; margin: 0; padding: 0; border: 0; }
+  .fix legend { float: left; padding: 0; }
   .opt input { width: 22px; height: 22px; margin: 0; accent-color: var(--ink); }
   .opt button {
     min-height: 44px; padding: 0; border: 0; background: none; color: inherit; font: inherit;
@@ -94,7 +96,7 @@
   /* 단계별로 필요한 것만 */
   [data-step=start] :is(.head .tower, canvas, #back, .opt),
   [data-step=mark] :is(.view .tower, .opt, .pick),
-  [data-step=miss] :is(.view .tower, #back, .opt label),
+  [data-step=miss] :is(.view .tower, #back, .opt label, .fix),
   [data-step=result] :is(.view .tower, #back) { display: none; }
 
   /* 가로 화면 */
@@ -133,6 +135,11 @@
     <label><input type="checkbox" id="mirror" checked switch> 좌우 반전 허용</label>
     <button id="reset">위치 직접 맞추기</button>
   </div>
+  <fieldset class="opt fix">
+    <legend>탭하면 고칠 것</legend>
+    <label><input type="radio" name="fix" checked> 색</label>
+    <label><input type="radio" name="fix" id="fixFlip"> 뒤집힘</label>
+  </fieldset>
   <label class="btn pick">앨범에서 선택<input type="file" accept="image/*"></label>
   <label class="btn main pick">사진 찍기<input type="file" accept="image/*" capture="environment"></label>
   <button class="btn wide" id="back">뒤로</button>
@@ -141,8 +148,9 @@
 <script>
 // 정답 (위→아래, 왼→오). R=빨강 G=초록 W=흰색
 const ANS = ['R', 'G', 'R', 'WG', 'GRW', 'RWWG', 'WGRGR', 'GRWRGW', 'RWGGWRW'];
-// ponytail: 흰색 판정 채도 기준. 흰 컵이 빨강/초록으로 잡히면 올리고, 연한 색 컵이 흰색으로 잡히면 내림
-const SAT_WHITE = 0.3;
+
+// 뒤집어야(넓은 쪽이 위) 하는 컵 번호. 맨 위가 0번
+const FLIPPED = [1];
 
 // 컵 좌표 (u: 가운데 기준 컵 단위, v: 층. 탑 꼭대기 -3, 맨 아래 5)
 const cups = ANS.flatMap((row, j) => [...row].map((a, i) => ({ u: i - (row.length - 1) / 2, v: j - 3, a })));
@@ -155,54 +163,121 @@ const COL = { R: '#E5352B', G: '#3FA535', W: '#fff' }, INK = '#1B1A20', YELLOW =
 const START_MSG = '탑 전체가 나오게 정면에서 찍으면 바로 채점해요.';
 const TARGETS = [0, cups.length - 7, cups.length - 1]; // 기준점 컵: 맨 위, 왼쪽 아래, 오른쪽 아래
 const TARGET_NAMES = ['맨 위 컵', '맨 아래 왼쪽 끝 컵', '맨 아래 오른쪽 끝 컵'];
-let img, taps = [], det = [], missed = false; // missed: 자동 탐지 실패
+let img, taps = [], pose = null, det = [], flips = [], missed = false; // missed: 자동 탐지 실패
 
-// 탭 3개(맨 위, 왼쪽 아래, 오른쪽 아래) → 각 컵 중심 픽셀 (아핀 변환이라 기울어진 사진도 됨)
-function pos({ u, v }) {
-  const [T, L, R] = taps, mx = (L[0] + R[0]) / 2, my = (L[1] + R[1]) / 2;
-  const ex = [(R[0] - L[0]) / 6, (R[1] - L[1]) / 6], ey = [(T[0] - mx) / -8, (T[1] - my) / -8];
-  return [mx + u * ex[0] + (v - 5) * ey[0], my + u * ex[1] + (v - 5) * ey[1]];
+// 자세 p = [맨위x, y, 왼쪽x, y, 오른쪽x, y, g, h]. 세 점은 맨 위·왼쪽 아래·오른쪽 아래 컵 중심, g·h는 좌우·상하 원근
+// 컵 좌표 (u, v) → 픽셀로 바꾸는 함수를 돌려줌
+function projector([tx, ty, lx, ly, rx, ry, g = 0, h = 0]) {
+  const q = (1 - 9 * g * g) / 6, ax = (rx - lx) * q, ay = (ry - ly) * q;
+  const ox = lx + 3 * ax / (1 - 3 * g), oy = ly + 3 * ay / (1 - 3 * g), z = (1 - 8 * h) / 8, bx = (ox - tx) * z, by = (oy - ty) * z;
+  return (u, v) => { const V = v - 5, w = 1 + g * u + h * V; return [ox + (u * ax + V * bx) / w, oy + (u * ay + V * by) / w]; };
 }
 
-function sample(x, y, r) {
-  const d = ctx.getImageData(x - r, y - r, 2 * r, 2 * r).data;
-  let R = 0, G = 0, B = 0;
-  for (let i = 0; i < d.length; i += 4) { R += d[i]; G += d[i + 1]; B += d[i + 2]; }
-  const mx = Math.max(R, G, B), mn = Math.min(R, G, B);
-  return mx && (mx - mn) / mx < SAT_WHITE ? 'W' : G > R ? 'G' : 'R';
+// 색 공간: [log(r/g), log(b/g)]. 밝기가 달라져도 값이 같고, 조명 색이 바뀌면 전체가 똑같이 밀리기만 한다
+const chroma = (d, i) => [Math.log((d[i] + 4) / (d[i + 1] + 4)), Math.log((d[i + 2] + 4) / (d[i + 1] + 4))];
+const gap = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+const median = a => a.sort((x, y) => x - y)[a.length >> 1];
+
+// 컵 30개의 색 읽기. 컵마다 넓게 찍은 점들의 중앙값(로고·반사에 강함)을 빨강·초록·흰색 세 무리로 나눈다(조명에 강함)
+function readCups({ data, width: W, height: H }, p) {
+  const at = projector(p);
+  const pts = cups.map(({ u, v }) => {
+    const a = [], b = [];
+    for (let du = -.27; du <= .28; du += .06) for (let dv = -.3; dv <= .31; dv += .06) {
+      const [x, y] = at(u + du, v + dv).map(Math.round);
+      if (x < 0 || y < 0 || x >= W || y >= H) continue;
+      const c = chroma(data, (y * W + x) * 4);
+      a.push(c[0]); b.push(c[1]);
+    }
+    return a.length ? [median(a), median(b)] : [0, 0];
+  });
+  let centers = [[1.2, 0], [-.7, -.4], [0, 0]], det; // R, G, W
+  for (let t = 0; t < 8; t++) {
+    det = pts.map(c => [0, 1, 2].reduce((m, k) => gap(c, centers[k]) < gap(c, centers[m]) ? k : m, 0));
+    centers = centers.map((old, k) => {
+      const mine = pts.filter((_, i) => det[i] === k);
+      return mine.length ? [0, 1].map(j => mine.reduce((s, c) => s + c[j], 0) / mine.length) : old;
+    });
+  }
+  return { det: det.map(k => 'RGW'[k]), centers };
 }
 
-// 사진에서 컵 탑을 찾아 기준점 3개 [맨 위, 왼쪽 아래, 오른쪽 아래]를 돌려줌. 확실하지 않으면 null
+// 컵 30개가 뒤집혔는지(넓은 쪽이 위인지) 읽기. 위쪽 양 모서리와 아래쪽 양 모서리 중 어디가 컵 색으로 차 있는지 비교한다
+function readFlips({ data, width: W, height: H }, p, det) {
+  const at = projector(p);
+  const look = (u, v) => {
+    const [x, y] = at(u, v).map(Math.round);
+    if (x < 0 || y < 0 || x >= W || y >= H) return null;
+    const i = (y * W + x) * 4;
+    return [...chroma(data, i), Math.log(Math.max(data[i], data[i + 1], data[i + 2]) + 4) * .3];
+  };
+  return cups.map(({ u, v }, i) => {
+    const body = [];
+    for (let du = -.2; du < .21; du += .05) for (let dv = -.25; dv < .26; dv += .05) { const c = look(u + du, v + dv); if (c) body.push(c); }
+    if (!body.length) return FLIPPED.includes(i);
+    const ref = [0, 1, 2].map(j => median(body.map(c => c[j])));
+    // 모서리 색이 컵 색과 다른 정도 (0~1). dir: -1 위, 1 아래
+    const differ = (dx, dy, dir) => {
+      let sum = 0;
+      for (const side of [-1, 1]) for (const x of [.36, .4, .44]) for (const t of [.15, .25, .35]) {
+        const c = look(u + dx + side * x, v + dy + dir * t);
+        sum += c ? Math.min(1, Math.hypot(c[0] - ref[0], c[1] - ref[1], c[2] - ref[2]) / .35) : 1;
+      }
+      return sum / 18;
+    };
+    let up = -1, down = -1; // 바로 선 모양, 뒤집힌 모양과 맞는 정도
+    for (const dx of [-.04, 0, .04]) for (const dy of [-.04, 0, .04]) {
+      const d = differ(dx, dy, -1) - differ(dx, dy, 1);
+      up = Math.max(up, d); down = Math.max(down, -d);
+    }
+    // 바로 서야 할 컵은 확실할 때만 뒤집힘으로 본다. 흰 컵은 밝은 벽과 구분이 안 돼서 기준이 더 높다
+    return down - up > (FLIPPED.includes(i) ? 0 : det[i] === 'W' ? .6 : .15);
+  });
+}
+
+// 사진에서 컵 탑을 찾아 자세 p를 돌려줌. 확실하지 않으면 null. start(직접 찍은 3점)를 주면 그 근처에서 다듬기만 한다
 // 탑 모양 격자를 사진에 이리저리 맞춰 보고, 칸마다 색이 고르고 + 탑 바깥엔 컵 색이 없고 + 정답과 비슷한 위치를 고른다
 // ponytail: 색 기반 탐지. 많이 틀린 탑이나 배경이 온통 빨강·초록이면 못 찾음 → 탭 3번으로 대체
-function findTower({ data, width: W, height: H }) {
-  // 픽셀 분류: 0 없음, 1 빨강, 2 초록, 3 흰색
-  const cls = new Uint8Array(W * H);
-  for (let i = 0; i < cls.length; i++) {
-    const r = data[i * 4], g = data[i * 4 + 1], b = data[i * 4 + 2], mx = Math.max(r, g, b), d = mx - Math.min(r, g, b);
-    if (mx < 40) continue;
-    if (d / mx < SAT_WHITE) { cls[i] = mx > 100 ? 3 : 0; continue; }
-    const h = 60 * (mx === r ? (g - b) / d : mx === g ? 2 + (b - r) / d : 4 + (r - g) / d);
-    cls[i] = h > -25 && h < 18 ? 1 : h > 70 && h < 180 ? 2 : 0;
+function findTower(img, start) {
+  const { data, width: W, height: H } = img;
+  const N = W * H, lum = new Uint8Array(N), lr = new Float32Array(N), lb = new Float32Array(N), hist = new Uint32Array(256);
+  for (let i = 0; i < N; i++) {
+    hist[lum[i] = Math.max(data[i * 4], data[i * 4 + 1], data[i * 4 + 2])]++;
+    [lr[i], lb[i]] = chroma(data, i * 4);
   }
+  let bright = 255;
+  for (let n = 0; n < N * .05; bright--) n += hist[bright];
+  const isW = bright * .4, isC = bright * .12; // 흰 컵·색 컵으로 볼 최소 밝기
+
+  // 픽셀 분류: 0 없음, 1 빨강, 2 초록, 3 흰색. centers를 알면 그 색에 맞춰 다시 분류
+  const cls = new Uint8Array(N);
+  function classify(centers, [wr, wb] = [0, 0]) { // wr, wb: 조명 색만큼 빼 줄 값
+    for (let i = 0; i < N; i++) {
+      const r = lr[i] - wr, b = lb[i] - wb, l = lum[i];
+      if (centers) {
+        let k = 0, m = .45;
+        for (let j = 0; j < 3; j++) { const d = Math.hypot(r - centers[j][0], b - centers[j][1]); if (d < m) { m = d; k = j + 1; } }
+        cls[i] = l > (k === 3 ? isW : isC) ? k : 0;
+      } else cls[i] = l < isC ? 0 : r > .55 && b > -.7 ? 1 : r < -.25 && b < .12 ? 2 : l > isW && Math.hypot(r, b) < .5 ? 3 : 0;
+    }
+  }
+
   // 칸: [u, v, 정답 색, 반전 정답 색]. 정답 0 = 탑 바로 바깥 (컵이 없어야 하는 자리)
   const code = a => 'RGW'.indexOf(a) + 1;
   const cells = cups.map(c => [c.u, c.v, code(c.a), code(mirrorAns(c))]);
   ANS.forEach((r, j) => [-1, 1].forEach(s => cells.push([s * (r.length + 1) / 2, j - 3, 0, 0])));
   cells.push([0, -4, 0, 0]);
-  const DOT = [[0, 0]], GRID = [-.22, 0, .22].flatMap(a => [-.28, 0, .28].map(b => [a, b]));
+  const DOT = [[0, 0]], GRID = [-.24, 0, .24].flatMap(a => [-.3, 0, .3].map(b => [a, b]));
   const n = [0, 0, 0, 0];
   let hits; // 마지막 fit에서 정답과 일치한 칸 수
 
-  // p = [맨위x, y, 왼쪽x, y, 오른쪽x, y]
   function fit(p, pts) {
-    const mx = (p[2] + p[4]) / 2, my = (p[3] + p[5]) / 2, k = pts.length;
-    const ax = (p[4] - p[2]) / 6, ay = (p[5] - p[3]) / 6, bx = (mx - p[0]) / 8, by = (my - p[1]) / 8;
+    const at = projector(p), k = pts.length;
     let sum = 0, h1 = 0, h2 = 0;
     for (const [u, v, a, m] of cells) {
       n[0] = n[1] = n[2] = n[3] = 0;
       for (let i = 0; i < k; i++) {
-        const U = u + pts[i][0], V = v + pts[i][1] - 5, x = Math.round(mx + U * ax + V * bx), y = Math.round(my + U * ay + V * by);
+        const q = at(u + pts[i][0], v + pts[i][1]), x = Math.round(q[0]), y = Math.round(q[1]);
         n[x < 0 || y < 0 || x >= W || y >= H ? 0 : cls[y * W + x]]++;
       }
       if (!a) { sum -= (n[1] + n[2] + .1 * n[3]) / k; continue; }
@@ -214,47 +289,77 @@ function findTower({ data, width: W, height: H }) {
     return sum + hits * .5;
   }
 
-  // 1) 넓게 훑기: 크기 s(컵 간격), 높이 비율 k, 기울기 t, 위치
-  let top = [];
-  const keep = () => { top = top.sort((a, b) => b.f - a.f).slice(0, 300); };
-  for (let s = Math.min(W, H) / 18; s < W / 6.8; s *= 1.12)
-    for (let k = .8; k < 1.45; k *= 1.15)
-      for (const t of [-.06, 0, .06]) {
-        const h = 8 * s * k, e = 3 * s * t, step = Math.max(2, s * .28);
-        for (let x = 3.3 * s; x < W - 3.3 * s; x += step)
-          for (let y = h + s * .3; y < H - s * .2; y += step) {
-            const p = [x + h * t, y - h, x - 3 * s, y - e, x + 3 * s, y + e], f = fit(p, DOT);
-            if (top.length < 300 || f > top[299].f) { top.push({ p, f, s }); if (top.length > 900) keep(); }
-          }
-      }
-  keep();
-  // 2) 서로 다른 후보 몇 개만 골라 세밀하게 다듬기 (점 하나씩, 전체 이동, 폭·높이 조절)
-  const picks = [];
-  for (const c of top) if (picks.length < 8 && !picks.some(q => q.p.every((a, i) => Math.abs(a - c.p[i]) < c.s * .6))) picks.push(c);
-  const MOVES = ['100000', '010000', '001000', '000100', '000010', '000001', '101010', '010101', '001010', '000101'].map(m => [...m].map(Number));
-  let best = null;
-  for (const c of picks) {
-    let p = c.p, f = fit(p, GRID);
-    for (let st = c.s * .4; st > c.s * .04; st *= .6)
+  // 조금씩 움직여 가며 더 잘 맞는 자세로 (점 하나씩, 전체 이동, 폭 조절, 원근)
+  const MOVES = ['100000', '010000', '001000', '000100', '000010', '000001', '101010', '010101', '001010', '000101'].map(m => [...m, 0, 0].map(Number));
+  const PERSP = [[0, 0, 0, 0, 0, 0, 1 / 9, 0], [0, 0, 0, 0, 0, 0, 0, 1 / 16]];
+  function refine(p, s, from) {
+    let f = fit(p, GRID);
+    for (let st = s * from; st > s * .03; st *= .6)
       for (let again = true, g = 0; again && g < 10; g++) {
         again = false;
-        for (const m of MOVES) for (const d of [st, -st]) {
-          const q = p.map((a, i) => a + m[i] * d), fq = fit(q, GRID);
+        for (const m of [...MOVES, ...PERSP.map(r => r.map(a => a / s))]) for (const d of [st, -st]) {
+          const q = p.map((a, i) => a + m[i] * d);
+          if (Math.abs(q[6]) > .05 || Math.abs(q[7]) > .05) continue;
+          const fq = fit(q, GRID);
           if (fq > f + 1e-9) { p = q; f = fq; again = true; }
         }
       }
-    if (!best || f > best.f) { fit(p, GRID); best = { p, f, hits }; }
+    fit(p, GRID);
+    return { p, f, hits, s };
   }
-  // 합성 사진 기준: 정상 33점 이상, 컵이 없는 사진 22점 이하. 17칸 미만 일치면 엉뚱한 위치일 수 있어 포기
-  if (!best || best.f < 28 || best.hits < 17) return null;
-  const p = best.p;
-  return [[p[0], p[1]], [p[2], p[3]], [p[4], p[5]]];
+
+  // 합성 사진 기준값. 17칸 미만 일치면 엉뚱한 위치일 수 있어 포기
+  const sure = b => b.f >= 28 && b.hits >= 17;
+
+  function search(light) {
+    classify(null, light);
+    let best = null;
+    if (start) best = { p: [...start, 0, 0], s: Math.hypot(start[4] - start[2], start[5] - start[3]) / 6 };
+    else {
+      // 1) 넓게 훑기: 크기 s(컵 간격), 높이 비율 k, 기울기 t, 위치
+      let top = [];
+      const keep = () => { top = top.sort((a, b) => b.f - a.f).slice(0, 300); };
+      for (let s = Math.min(W, H) / 18; s < W / 6.8; s *= 1.12)
+        for (let k = .55; k < 1.45; k *= 1.15)
+          for (const t of [-.06, 0, .06]) {
+            const h = 8 * s * k, e = 3 * s * t, step = Math.max(2, s * .28);
+            for (let x = 3.3 * s; x < W - 3.3 * s; x += step)
+              for (let y = h + s * .3; y < H - s * .2; y += step) {
+                const p = [x + h * t, y - h, x - 3 * s, y - e, x + 3 * s, y + e, 0, 0], f = fit(p, DOT);
+                if (top.length < 300 || f > top[299].f) { top.push({ p, f, s }); if (top.length > 900) keep(); }
+              }
+          }
+      keep();
+      // 2) 서로 다른 후보 몇 개만 골라 다듬기
+      const picks = [];
+      for (const c of top) if (picks.length < 8 && !picks.some(q => q.p.every((a, i) => Math.abs(a - c.p[i]) < c.s * .6))) picks.push(c);
+      for (const c of picks) for (const h of [-.02, 0, .02]) {
+        const r = refine([...c.p.slice(0, 7), h], c.s, .4);
+        if (!best || r.f > best.f) best = r;
+      }
+    }
+    // 3) 찾은 컵들의 실제 색으로 픽셀을 다시 분류해서 한 번 더 다듬기
+    for (let t = 0; best && t < 2; t++) {
+      classify(readCups(img, best.p).centers);
+      best = refine(best.p, best.s, start ? .15 : .3);
+    }
+    return best;
+  }
+
+  // 조명이 보통일 때로 먼저 찾아 보고, 확실하지 않으면 아주 노란 조명으로 한 번 더
+  let best = null;
+  for (const light of [[0, 0], [.2, -.45]]) {
+    const r = search(light);
+    if (r && (!best || r.f > best.f)) best = r;
+    if (start || best && sure(best)) break;
+  }
+  return best && (start || sure(best)) ? best.p : null;
 }
 
 // 탑 그림. on: 먹색으로 강조할 컵 번호들
 function tower(on) {
   const svg = cups.map(({ u, v }, i) => {
-    return `<g transform="translate(${u * 100} ${v * 104})"><g class="cup${on.includes(i) ? ' on' : ''}" style="--n:${cups.length - i}">
+    return `<g transform="translate(${u * 100} ${v * 104})${FLIPPED.includes(i) ? ' rotate(180)' : ''}"><g class="cup${on.includes(i) ? ' on' : ''}" style="--n:${cups.length - i}">
       <path d="M-28-50h56q5 0 6 5l11 87h-90l11-87q1-5 6-5z"/><rect class="rim" x="-48" y="36" width="96" height="14" rx="7"/></g></g>`;
   }).join('');
   document.querySelectorAll('.tower').forEach(el => {
@@ -264,14 +369,20 @@ function tower(on) {
   });
 }
 
-// 사진을 줄여서 탐지한 뒤 캔버스 좌표로 되돌림
-function autoTaps() {
+// 사진을 줄여서 탐지한 뒤 캔버스 좌표로 되돌림. 직접 찍은 3점(taps)이 있으면 그 근처에서 원근만 맞춘다
+function findPose() {
   const k = 360 / Math.max(c.width, c.height), s = document.createElement('canvas'), g = s.getContext('2d');
   s.width = c.width * k; s.height = c.height * k;
   g.imageSmoothingQuality = 'high';
-  g.drawImage(c, 0, 0, s.width, s.height);
-  return findTower(g.getImageData(0, 0, s.width, s.height))?.map(p => p.map(a => a / k));
+  g.drawImage(img, 0, 0, s.width, s.height);
+  const start = taps.length && taps.flat().map(a => a * k);
+  const p = findTower(g.getImageData(0, 0, s.width, s.height), start);
+  if (!start) return p && p.map((a, i) => i < 6 ? a / k : a);
+  const cup = Math.hypot(start[4] - start[2], start[5] - start[3]) / 6;
+  return start.every((a, i) => Math.abs(a - p[i]) < cup * .5) ? p.map((a, i) => i < 6 ? a / k : a) : taps.flat();
 }
+
+const centers = () => { const at = projector(pose); return cups.map(cu => at(cu.u, cu.v)); };
 
 function circle(x, y, r, fill, line) {
   ctx.beginPath(); ctx.arc(x, y, r, 0, 7);
@@ -279,8 +390,18 @@ function circle(x, y, r, fill, line) {
   ctx.lineWidth = line; ctx.strokeStyle = INK; ctx.stroke();
 }
 
+// 읽은 색과 방향을 작은 컵 모양으로 표시
+function cupMark(x, y, r, i, line) {
+  const t = flips[i] ? 1 : .6, b = flips[i] ? .6 : 1;
+  ctx.beginPath();
+  ctx.moveTo(x - r * t, y - r); ctx.lineTo(x + r * t, y - r); ctx.lineTo(x + r * b, y + r); ctx.lineTo(x - r * b, y + r);
+  ctx.closePath();
+  ctx.fillStyle = COL[det[i]]; ctx.fill();
+  ctx.lineWidth = line; ctx.strokeStyle = INK; ctx.stroke();
+}
+
 function draw() {
-  const step = document.body.dataset.step = !img ? 'start' : missed ? 'miss' : taps.length < 3 ? 'mark' : 'result';
+  const step = document.body.dataset.step = !img ? 'start' : missed ? 'miss' : !pose ? 'mark' : 'result';
   if (step === 'start') {
     $('head').innerHTML = '컵 쌓기<br>채점';
     $('msg').textContent = START_MSG;
@@ -308,25 +429,32 @@ function draw() {
     return tower([TARGETS[n]]);
   }
 
-  const P = cups.map(pos), r = Math.hypot(taps[2][0] - taps[1][0], taps[2][1] - taps[1][1]) / 6;
-  if (!det.length) det = P.map(([x, y]) => sample(Math.round(x), Math.round(y), Math.max(1, Math.round(r * 0.15))));
+  const P = centers(), r = Math.hypot(pose[4] - pose[2], pose[5] - pose[3]) / 6;
+  if (!det.length) {
+    const photo = ctx.getImageData(0, 0, c.width, c.height);
+    det = readCups(photo, pose).det;
+    flips = readFlips(photo, pose, det);
+  }
 
-  const s1 = cups.filter((cu, i) => det[i] === cu.a).length;
-  const s2 = cups.filter((cu, i) => det[i] === mirrorAns(cu)).length;
-  const mir = $('mirror').checked && s2 > s1, score = mir ? s2 : s1;
-  const wrong = cups.flatMap((cu, i) => det[i] === (mir ? mirrorAns(cu) : cu.a) ? [] : [i]);
+  const colorOK = (i, mir) => det[i] === (mir ? mirrorAns(cups[i]) : cups[i].a);
+  const flipOK = i => flips[i] === FLIPPED.includes(i);
+  const count = mir => cups.filter((_, i) => colorOK(i, mir) && flipOK(i)).length;
+  const mir = $('mirror').checked && count(true) > count(false), score = count(mir);
+  const badColor = [], badFlip = [];
   P.forEach(([x, y], i) => {
-    if (!wrong.includes(i)) return circle(x, y, r * 0.17, COL[det[i]], r * 0.05);
-    circle(x, y, r * 0.38, YELLOW, r * 0.06);
-    circle(x, y, r * 0.24, COL[det[i]], 0.001);
-    const d = r * 0.14;
-    ctx.beginPath(); ctx.moveTo(x - d, y - d); ctx.lineTo(x + d, y + d); ctx.moveTo(x + d, y - d); ctx.lineTo(x - d, y + d);
-    ctx.lineWidth = r * 0.08; ctx.lineCap = 'round'; ctx.stroke();
+    if (colorOK(i, mir) && flipOK(i)) return cupMark(x, y, r * 0.17, i, r * 0.05);
+    (colorOK(i, mir) ? badFlip : badColor).push(i);
+    circle(x, y, r * 0.4, YELLOW, r * 0.06);
+    cupMark(x, y, r * 0.24, i, r * 0.02);
+    const d = r * 0.12, line = (...p) => { ctx.beginPath(); p.forEach(([a, b], j) => ctx[j ? 'lineTo' : 'moveTo'](x + a * d, y + b * d)); ctx.stroke(); };
+    ctx.lineWidth = r * 0.07; ctx.lineCap = ctx.lineJoin = 'round';
+    if (colorOK(i, mir)) { line([0, -1.3], [0, 1.3]); line([-.7, -.7], [0, -1.4], [.7, -.7]); line([-.7, .7], [0, 1.4], [.7, .7]); } // ↕ 방향만 틀림
+    else { line([-1, -1], [1, 1]); line([1, -1], [-1, 1]); } // ✕ 색 틀림
   });
   $('head').innerHTML = `${score}<small> / ${cups.length}점</small>`;
-  $('msg').textContent = (wrong.length ? `✕ 컵 ${wrong.length}개가 틀렸어요` : '모두 맞았어요!')
-    + (mir ? ' (좌우 반전 기준)' : '') + '\n색이 잘못 읽힌 컵은 탭해서 고치세요.';
-  tower(wrong);
+  const why = [badColor.length && `✕ 색이 틀린 컵 ${badColor.length}개`, badFlip.length && `↕ 방향이 틀린 컵 ${badFlip.length}개`].filter(Boolean).join(', ');
+  $('msg').textContent = (why || '모두 맞았어요!') + (mir ? ' (좌우 반전 기준)' : '') + '\n잘못 읽힌 컵은 탭해서 고치세요.';
+  tower([...badColor, ...badFlip]);
 }
 
 document.querySelectorAll('input[type=file]').forEach(el => el.onchange = () => {
@@ -343,9 +471,9 @@ document.querySelectorAll('input[type=file]').forEach(el => el.onchange = () => 
     $('msg').textContent = '잠시만 기다려 주세요.';
     tower([]);
     setTimeout(() => { // 위 안내가 화면에 그려진 뒤 탐지 시작
-      img = im; det = [];
-      taps = autoTaps() || [];
-      missed = !taps.length;
+      img = im; taps = []; det = [];
+      pose = findPose();
+      missed = !pose;
       draw();
     }, 60);
   };
@@ -357,14 +485,19 @@ document.querySelectorAll('input[type=file]').forEach(el => el.onchange = () => 
 c.onclick = e => {
   if (!img || missed) return;
   const b = c.getBoundingClientRect(), x = (e.clientX - b.left) * c.width / b.width, y = (e.clientY - b.top) * c.height / b.height;
-  if (taps.length < 3) { taps.push([x, y]); return draw(); }
-  const P = cups.map(pos), dist = p => Math.hypot(p[0] - x, p[1] - y);
+  if (!pose) {
+    taps.push([x, y]);
+    if (taps.length === 3) pose = findPose();
+    return draw();
+  }
+  const P = centers(), dist = p => Math.hypot(p[0] - x, p[1] - y);
   const i = P.reduce((bi, p, j) => dist(p) < dist(P[bi]) ? j : bi, 0);
-  det[i] = { R: 'G', G: 'W', W: 'R' }[det[i]];
+  if ($('fixFlip').checked) flips[i] = !flips[i];
+  else det[i] = { R: 'G', G: 'W', W: 'R' }[det[i]];
   draw();
 };
 $('mirror').onchange = draw;
-$('reset').onclick = () => { taps = []; det = []; missed = false; draw(); };
+$('reset').onclick = () => { taps = []; pose = null; det = []; missed = false; draw(); };
 $('back').onclick = () => { if (taps.length) taps.pop(); else img = null; det = []; draw(); };
 draw();
 </script>
