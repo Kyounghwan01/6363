@@ -1,20 +1,143 @@
 <!doctype html>
 <html lang="ko">
+<head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#FFC928">
 <title>컵 쌓기 채점</title>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Jua&display=swap">
 <style>
-  body{font-family:system-ui;margin:0;padding:12px;background:#111;color:#eee}
-  canvas{max-width:100%;touch-action:manipulation;display:block;margin-top:8px}
-  #score{font-size:2.2em;font-weight:bold}
-  input[type=file]{font-size:1em}
+  /* 빨강·초록·흰색은 컵 색이라 UI 상태 표시에는 쓰지 않는다. 노랑 = 표시, 먹색 = 글자·선 */
+  :root {
+    --yellow: #FFC928;
+    --ink: #1B1A20;
+    --paper: #FFFFFF;
+    --tint: #EFEDE8;
+    --display: "Jua", "Apple SD Gothic Neo", sans-serif;
+    --gap: max(20px, env(safe-area-inset-left));
+    color-scheme: light;
+  }
+  * { box-sizing: border-box; min-width: 0; -webkit-tap-highlight-color: transparent; }
+  body {
+    margin: 0;
+    min-height: 100dvh;
+    display: grid;
+    grid-template: auto minmax(220px, 1fr) auto / minmax(0, 1fr);
+    grid-template-areas: "head" "view" "acts";
+    background: var(--yellow);
+    color: var(--ink);
+    font: 16px/1.5 "Pretendard", "Apple SD Gothic Neo", "Noto Sans KR", system-ui, sans-serif;
+    word-break: keep-all;
+  }
+
+  /* 안내 */
+  .head {
+    grid-area: head;
+    display: flex; align-items: center; gap: 16px;
+    padding: calc(16px + env(safe-area-inset-top)) var(--gap) 16px;
+  }
+  .copy { flex: 1; }
+  h1 { font: 400 26px/1.15 var(--display); margin: 0; }
+  #msg { margin: 6px 0 0; max-width: 32em; white-space: pre-line; text-wrap: pretty; }
+  .head .tower { flex: none; width: 60px; height: 80px; }
+  [data-step=start] .head { padding-top: calc(32px + env(safe-area-inset-top)); }
+  [data-step=start] h1 { font-size: clamp(48px, 15vw, 72px); line-height: 1; }
+  [data-step=start] #msg { margin-top: 14px; }
+  [data-step=result] h1 { font-size: 64px; line-height: 1; font-variant-numeric: tabular-nums; }
+  [data-step=result] h1 small { font-size: 26px; }
+
+  /* 탑 그림 · 사진 */
+  .view { grid-area: view; position: relative; }
+  .view > * { position: absolute; inset: 0; margin: auto; }
+  .view .tower { width: 100%; height: 100%; padding: 12px var(--gap) 0; }
+  canvas { max-width: 100%; max-height: 100%; touch-action: manipulation; cursor: pointer; }
+  body:not([data-step=start]) .view { background: var(--ink); }
+
+  .cup { fill: var(--paper); }
+  .cup .rim { fill: #F3E3B4; }
+  .cup.on { fill: var(--ink); }
+  .cup.on .rim { fill: #3A3843; }
+  @media (prefers-reduced-motion: no-preference) {
+    .view .cup { animation: stack .4s cubic-bezier(.3, 1.3, .5, 1) both; animation-delay: calc(var(--n) * 25ms); }
+    @keyframes stack { from { opacity: 0; translate: 0 -60px; } }
+  }
+
+  /* 조작부 */
+  .acts {
+    grid-area: acts;
+    display: grid; grid-template-columns: 1fr 1fr; gap: 10px;
+    background: var(--paper);
+    padding: 16px var(--gap) calc(16px + env(safe-area-inset-bottom));
+  }
+  .btn {
+    display: grid; place-items: center;
+    min-height: 54px; padding: 8px 12px;
+    border: 0; border-radius: 14px;
+    background: var(--tint); color: var(--ink);
+    font: inherit; font-weight: 600; line-height: 1.2;
+    text-align: center; cursor: pointer;
+  }
+  .btn.main { background: var(--ink); color: var(--paper); }
+  .btn:active { transform: scale(.97); }
+  .btn:focus-visible, .btn:has(:focus-visible), .opt :focus-visible { outline: 3px solid #2F6BFF; outline-offset: 2px; }
+  .btn input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+  .wide { grid-column: 1 / -1; }
+  .opt { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .opt label { display: flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; }
+  .opt input { width: 22px; height: 22px; margin: 0; accent-color: var(--ink); }
+  .opt button {
+    min-height: 44px; padding: 0; border: 0; background: none; color: inherit; font: inherit;
+    text-decoration: underline; text-underline-offset: 4px; cursor: pointer;
+  }
+
+  /* 단계별로 필요한 것만 */
+  [data-step=start] :is(.head .tower, canvas, #back, .opt),
+  [data-step=mark] :is(.view .tower, .opt, .pick),
+  [data-step=miss] :is(.view .tower, #back, .opt label),
+  [data-step=result] :is(.view .tower, #back) { display: none; }
+
+  /* 가로 화면 */
+  @media (min-aspect-ratio: 1/1) {
+    body { grid-template: auto minmax(0, 1fr) / clamp(300px, 34vw, 420px) minmax(0, 1fr); grid-template-areas: "head view" "acts view"; }
+    .head { flex-direction: column-reverse; align-items: flex-start; padding-top: calc(32px + env(safe-area-inset-top)); padding-left: max(28px, env(safe-area-inset-left)); }
+    .copy { flex: none; }
+    [data-step=start] .head { padding-top: calc(48px + env(safe-area-inset-top)); }
+    .head .tower { width: 110px; height: 148px; }
+    [data-step=start] h1 { font-size: clamp(48px, 6.5vw, 84px); }
+    .acts { background: none; align-content: start; padding-left: max(28px, env(safe-area-inset-left)); padding-bottom: calc(28px + env(safe-area-inset-bottom)); }
+    .btn:not(.main) { background: var(--paper); }
+    .view .tower { padding: 32px 32px 0; }
+  }
+  @media (min-aspect-ratio: 1/1) and (max-height: 520px) {
+    .head .tower { display: none; }
+  }
 </style>
-<input type="file" accept="image/*" capture="environment" id="file">
-<label><input type="checkbox" id="mirror" checked> 좌우 반전 허용</label>
-<button id="reset">기준점 다시 찍기</button>
-<p id="msg">사진을 찍거나 선택하세요</p>
-<div id="score"></div>
-<canvas id="c"></canvas>
+</head>
+<body data-step="start">
+<header class="head">
+  <div class="copy" aria-live="polite">
+    <h1 id="head">컵 쌓기<br>채점</h1>
+    <p id="msg"></p>
+  </div>
+  <svg class="tower" aria-hidden="true"></svg>
+</header>
+
+<main class="view">
+  <svg class="tower" aria-hidden="true"></svg>
+  <canvas id="c" aria-label="채점할 사진"></canvas>
+</main>
+
+<div class="acts">
+  <div class="opt">
+    <label><input type="checkbox" id="mirror" checked switch> 좌우 반전 허용</label>
+    <button id="reset">위치 직접 맞추기</button>
+  </div>
+  <label class="btn pick">앨범에서 선택<input type="file" accept="image/*"></label>
+  <label class="btn main pick">사진 찍기<input type="file" accept="image/*" capture="environment"></label>
+  <button class="btn wide" id="back">뒤로</button>
+</div>
+
 <script>
 // 정답 (위→아래, 왼→오). R=빨강 G=초록 W=흰색
 const ANS = ['R', 'G', 'R', 'WG', 'GRW', 'RWWG', 'WGRGR', 'GRWRGW', 'RWGGWRW'];
@@ -28,8 +151,11 @@ const ansAt = Object.fromEntries(cups.map(c => [key(c.u, c.v), c.a]));
 const mirrorAns = c => ansAt[key(-c.u, c.v)];
 
 const $ = id => document.getElementById(id), c = $('c'), ctx = c.getContext('2d', { willReadFrequently: true });
-const COL = { R: '#e55', G: '#6a3', W: '#fff' };
-let img, taps = [], det = [];
+const COL = { R: '#E5352B', G: '#3FA535', W: '#fff' }, INK = '#1B1A20', YELLOW = '#FFC928';
+const START_MSG = '탑 전체가 나오게 정면에서 찍으면 바로 채점해요.';
+const TARGETS = [0, cups.length - 7, cups.length - 1]; // 기준점 컵: 맨 위, 왼쪽 아래, 오른쪽 아래
+const TARGET_NAMES = ['맨 위 컵', '맨 아래 왼쪽 끝 컵', '맨 아래 오른쪽 끝 컵'];
+let img, taps = [], det = [], missed = false; // missed: 자동 탐지 실패
 
 // 탭 3개(맨 위, 왼쪽 아래, 오른쪽 아래) → 각 컵 중심 픽셀 (아핀 변환이라 기울어진 사진도 됨)
 function pos({ u, v }) {
@@ -46,48 +172,190 @@ function sample(x, y, r) {
   return mx && (mx - mn) / mx < SAT_WHITE ? 'W' : G > R ? 'G' : 'R';
 }
 
-function circle(x, y, r, fill, stroke) {
+// 사진에서 컵 탑을 찾아 기준점 3개 [맨 위, 왼쪽 아래, 오른쪽 아래]를 돌려줌. 확실하지 않으면 null
+// 탑 모양 격자를 사진에 이리저리 맞춰 보고, 칸마다 색이 고르고 + 탑 바깥엔 컵 색이 없고 + 정답과 비슷한 위치를 고른다
+// ponytail: 색 기반 탐지. 많이 틀린 탑이나 배경이 온통 빨강·초록이면 못 찾음 → 탭 3번으로 대체
+function findTower({ data, width: W, height: H }) {
+  // 픽셀 분류: 0 없음, 1 빨강, 2 초록, 3 흰색
+  const cls = new Uint8Array(W * H);
+  for (let i = 0; i < cls.length; i++) {
+    const r = data[i * 4], g = data[i * 4 + 1], b = data[i * 4 + 2], mx = Math.max(r, g, b), d = mx - Math.min(r, g, b);
+    if (mx < 40) continue;
+    if (d / mx < SAT_WHITE) { cls[i] = mx > 100 ? 3 : 0; continue; }
+    const h = 60 * (mx === r ? (g - b) / d : mx === g ? 2 + (b - r) / d : 4 + (r - g) / d);
+    cls[i] = h > -25 && h < 18 ? 1 : h > 70 && h < 180 ? 2 : 0;
+  }
+  // 칸: [u, v, 정답 색, 반전 정답 색]. 정답 0 = 탑 바로 바깥 (컵이 없어야 하는 자리)
+  const code = a => 'RGW'.indexOf(a) + 1;
+  const cells = cups.map(c => [c.u, c.v, code(c.a), code(mirrorAns(c))]);
+  ANS.forEach((r, j) => [-1, 1].forEach(s => cells.push([s * (r.length + 1) / 2, j - 3, 0, 0])));
+  cells.push([0, -4, 0, 0]);
+  const DOT = [[0, 0]], GRID = [-.22, 0, .22].flatMap(a => [-.28, 0, .28].map(b => [a, b]));
+  const n = [0, 0, 0, 0];
+  let hits; // 마지막 fit에서 정답과 일치한 칸 수
+
+  // p = [맨위x, y, 왼쪽x, y, 오른쪽x, y]
+  function fit(p, pts) {
+    const mx = (p[2] + p[4]) / 2, my = (p[3] + p[5]) / 2, k = pts.length;
+    const ax = (p[4] - p[2]) / 6, ay = (p[5] - p[3]) / 6, bx = (mx - p[0]) / 8, by = (my - p[1]) / 8;
+    let sum = 0, h1 = 0, h2 = 0;
+    for (const [u, v, a, m] of cells) {
+      n[0] = n[1] = n[2] = n[3] = 0;
+      for (let i = 0; i < k; i++) {
+        const U = u + pts[i][0], V = v + pts[i][1] - 5, x = Math.round(mx + U * ax + V * bx), y = Math.round(my + U * ay + V * by);
+        n[x < 0 || y < 0 || x >= W || y >= H ? 0 : cls[y * W + x]]++;
+      }
+      if (!a) { sum -= (n[1] + n[2] + .1 * n[3]) / k; continue; }
+      const c = n[1] >= n[2] && n[1] >= n[3] ? 1 : n[2] >= n[3] ? 2 : 3, pure = n[c] / k;
+      sum += (c === 3 ? .6 : 1) * pure * pure - n[0] / k;
+      h1 += c === a && n[c]; h2 += c === m && n[c];
+    }
+    hits = Math.max(h1, h2) / k;
+    return sum + hits * .5;
+  }
+
+  // 1) 넓게 훑기: 크기 s(컵 간격), 높이 비율 k, 기울기 t, 위치
+  let top = [];
+  const keep = () => { top = top.sort((a, b) => b.f - a.f).slice(0, 300); };
+  for (let s = Math.min(W, H) / 18; s < W / 6.8; s *= 1.12)
+    for (let k = .8; k < 1.45; k *= 1.15)
+      for (const t of [-.06, 0, .06]) {
+        const h = 8 * s * k, e = 3 * s * t, step = Math.max(2, s * .28);
+        for (let x = 3.3 * s; x < W - 3.3 * s; x += step)
+          for (let y = h + s * .3; y < H - s * .2; y += step) {
+            const p = [x + h * t, y - h, x - 3 * s, y - e, x + 3 * s, y + e], f = fit(p, DOT);
+            if (top.length < 300 || f > top[299].f) { top.push({ p, f, s }); if (top.length > 900) keep(); }
+          }
+      }
+  keep();
+  // 2) 서로 다른 후보 몇 개만 골라 세밀하게 다듬기 (점 하나씩, 전체 이동, 폭·높이 조절)
+  const picks = [];
+  for (const c of top) if (picks.length < 8 && !picks.some(q => q.p.every((a, i) => Math.abs(a - c.p[i]) < c.s * .6))) picks.push(c);
+  const MOVES = ['100000', '010000', '001000', '000100', '000010', '000001', '101010', '010101', '001010', '000101'].map(m => [...m].map(Number));
+  let best = null;
+  for (const c of picks) {
+    let p = c.p, f = fit(p, GRID);
+    for (let st = c.s * .4; st > c.s * .04; st *= .6)
+      for (let again = true, g = 0; again && g < 10; g++) {
+        again = false;
+        for (const m of MOVES) for (const d of [st, -st]) {
+          const q = p.map((a, i) => a + m[i] * d), fq = fit(q, GRID);
+          if (fq > f + 1e-9) { p = q; f = fq; again = true; }
+        }
+      }
+    if (!best || f > best.f) { fit(p, GRID); best = { p, f, hits }; }
+  }
+  // 합성 사진 기준: 정상 33점 이상, 컵이 없는 사진 22점 이하. 17칸 미만 일치면 엉뚱한 위치일 수 있어 포기
+  if (!best || best.f < 28 || best.hits < 17) return null;
+  const p = best.p;
+  return [[p[0], p[1]], [p[2], p[3]], [p[4], p[5]]];
+}
+
+// 탑 그림. on: 먹색으로 강조할 컵 번호들
+function tower(on) {
+  const svg = cups.map(({ u, v }, i) => {
+    return `<g transform="translate(${u * 100} ${v * 104})"><g class="cup${on.includes(i) ? ' on' : ''}" style="--n:${cups.length - i}">
+      <path d="M-28-50h56q5 0 6 5l11 87h-90l11-87q1-5 6-5z"/><rect class="rim" x="-48" y="36" width="96" height="14" rx="7"/></g></g>`;
+  }).join('');
+  document.querySelectorAll('.tower').forEach(el => {
+    el.setAttribute('viewBox', '-350 -364 700 936');
+    el.setAttribute('preserveAspectRatio', 'xMidYMax meet');
+    el.innerHTML = svg;
+  });
+}
+
+// 사진을 줄여서 탐지한 뒤 캔버스 좌표로 되돌림
+function autoTaps() {
+  const k = 360 / Math.max(c.width, c.height), s = document.createElement('canvas'), g = s.getContext('2d');
+  s.width = c.width * k; s.height = c.height * k;
+  g.imageSmoothingQuality = 'high';
+  g.drawImage(c, 0, 0, s.width, s.height);
+  return findTower(g.getImageData(0, 0, s.width, s.height))?.map(p => p.map(a => a / k));
+}
+
+function circle(x, y, r, fill, line) {
   ctx.beginPath(); ctx.arc(x, y, r, 0, 7);
   ctx.fillStyle = fill; ctx.fill();
-  if (stroke) { ctx.lineWidth = Math.max(3, r / 4); ctx.strokeStyle = stroke; ctx.stroke(); }
+  ctx.lineWidth = line; ctx.strokeStyle = INK; ctx.stroke();
 }
 
 function draw() {
-  ctx.drawImage(img, 0, 0, c.width, c.height);
-  if (taps.length < 3) {
-    taps.forEach(([x, y]) => circle(x, y, 8, '#ff0'));
-    $('msg').textContent = ['① 맨 위 컵 가운데를 탭', '② 맨 아래 줄 왼쪽 끝 컵 가운데를 탭', '③ 맨 아래 줄 오른쪽 끝 컵 가운데를 탭'][taps.length];
-    $('score').textContent = '';
-    return;
+  const step = document.body.dataset.step = !img ? 'start' : missed ? 'miss' : taps.length < 3 ? 'mark' : 'result';
+  if (step === 'start') {
+    $('head').innerHTML = '컵 쌓기<br>채점';
+    $('msg').textContent = START_MSG;
+    return tower([]);
   }
+
+  ctx.drawImage(img, 0, 0, c.width, c.height);
+  if (step === 'miss') {
+    $('head').textContent = '컵 탑을 못 찾았어요';
+    $('msg').textContent = '탑 전체가 나오게 정면에서 다시 찍어 주세요.\n탑이 잘 찍혔다면 위치를 직접 맞춰 주세요.';
+    return tower([]);
+  }
+
+  const px = c.width / (c.getBoundingClientRect().width || c.width); // 화면 1px = 캔버스 몇 px
+
+  if (step === 'mark') {
+    const n = taps.length;
+    taps.forEach(([x, y], i) => {
+      circle(x, y, 13 * px, YELLOW, 2 * px);
+      ctx.fillStyle = INK; ctx.font = `700 ${15 * px}px system-ui`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(i + 1, x, y + px);
+    });
+    $('head').textContent = `${TARGET_NAMES[n]}을 탭하세요`;
+    $('msg').textContent = `컵 한가운데를 눌러 주세요. (${n + 1}/3)`;
+    return tower([TARGETS[n]]);
+  }
+
   const P = cups.map(pos), r = Math.hypot(taps[2][0] - taps[1][0], taps[2][1] - taps[1][1]) / 6;
   if (!det.length) det = P.map(([x, y]) => sample(Math.round(x), Math.round(y), Math.max(1, Math.round(r * 0.15))));
 
   const s1 = cups.filter((cu, i) => det[i] === cu.a).length;
   const s2 = cups.filter((cu, i) => det[i] === mirrorAns(cu)).length;
-  const mir = $('mirror').checked && s2 > s1;
+  const mir = $('mirror').checked && s2 > s1, score = mir ? s2 : s1;
+  const wrong = cups.flatMap((cu, i) => det[i] === (mir ? mirrorAns(cu) : cu.a) ? [] : [i]);
   P.forEach(([x, y], i) => {
-    const want = mir ? mirrorAns(cups[i]) : cups[i].a;
-    circle(x, y, r * 0.3, COL[det[i]], det[i] === want ? '#0f0' : '#f00');
+    if (!wrong.includes(i)) return circle(x, y, r * 0.17, COL[det[i]], r * 0.05);
+    circle(x, y, r * 0.38, YELLOW, r * 0.06);
+    circle(x, y, r * 0.24, COL[det[i]], 0.001);
+    const d = r * 0.14;
+    ctx.beginPath(); ctx.moveTo(x - d, y - d); ctx.lineTo(x + d, y + d); ctx.moveTo(x + d, y - d); ctx.lineTo(x - d, y + d);
+    ctx.lineWidth = r * 0.08; ctx.lineCap = 'round'; ctx.stroke();
   });
-  $('score').textContent = `${mir ? s2 : s1} / ${cups.length}점` + (mir ? ' (좌우 반전 기준)' : '');
-  $('msg').textContent = '초록 테두리=정답, 빨강 테두리=오답. 색 인식이 틀렸으면 그 컵을 탭해서 수정';
+  $('head').innerHTML = `${score}<small> / ${cups.length}점</small>`;
+  $('msg').textContent = (wrong.length ? `✕ 컵 ${wrong.length}개가 틀렸어요` : '모두 맞았어요!')
+    + (mir ? ' (좌우 반전 기준)' : '') + '\n색이 잘못 읽힌 컵은 탭해서 고치세요.';
+  tower(wrong);
 }
 
-$('file').onchange = e => {
-  const f = e.target.files[0];
+document.querySelectorAll('input[type=file]').forEach(el => el.onchange = () => {
+  const f = el.files[0];
   if (!f) return;
-  img = new Image();
-  img.onload = () => {
-    const k = Math.min(1, 1600 / Math.max(img.width, img.height));
-    c.width = img.width * k; c.height = img.height * k;
-    taps = []; det = []; draw();
+  const im = new Image();
+  im.onload = () => {
+    const k = 1600 / Math.max(im.width, im.height);
+    c.width = im.width * k; c.height = im.height * k;
+    ctx.drawImage(im, 0, 0, c.width, c.height);
+    img = null; // 찾는 동안 탭 무시
+    document.body.dataset.step = 'mark';
+    $('head').textContent = '컵을 찾고 있어요';
+    $('msg').textContent = '잠시만 기다려 주세요.';
+    tower([]);
+    setTimeout(() => { // 위 안내가 화면에 그려진 뒤 탐지 시작
+      img = im; det = [];
+      taps = autoTaps() || [];
+      missed = !taps.length;
+      draw();
+    }, 60);
   };
-  img.src = URL.createObjectURL(f);
-};
+  im.onerror = () => { $('msg').textContent = '이 사진은 열 수 없어요. JPG나 PNG 사진을 골라 주세요.'; };
+  im.src = URL.createObjectURL(f);
+  el.value = ''; // 같은 사진을 다시 골라도 동작하게
+});
 
 c.onclick = e => {
-  if (!img) return;
+  if (!img || missed) return;
   const b = c.getBoundingClientRect(), x = (e.clientX - b.left) * c.width / b.width, y = (e.clientY - b.top) * c.height / b.height;
   if (taps.length < 3) { taps.push([x, y]); return draw(); }
   const P = cups.map(pos), dist = p => Math.hypot(p[0] - x, p[1] - y);
@@ -95,6 +363,10 @@ c.onclick = e => {
   det[i] = { R: 'G', G: 'W', W: 'R' }[det[i]];
   draw();
 };
-$('mirror').onchange = () => img && taps.length === 3 && draw();
-$('reset').onclick = () => { taps = []; det = []; img && draw(); };
+$('mirror').onchange = draw;
+$('reset').onclick = () => { taps = []; det = []; missed = false; draw(); };
+$('back').onclick = () => { if (taps.length) taps.pop(); else img = null; det = []; draw(); };
+draw();
 </script>
+</body>
+</html>
