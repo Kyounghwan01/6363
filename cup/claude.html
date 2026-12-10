@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>컵 쌓기 채점</title>
+<meta name="claude:search" content="컵 쌓기 채점 페이지. 빨강·초록·흰색 종이컵 30개로 쌓은 탑을 사진으로 찍으면 Claude가 컵마다 색과 뒤집힌 방향을 읽어 30점 만점으로 점수를 낸다. 노란 바탕에 컵 탑 그림이 있고, 잘못 읽힌 컵은 탭해서 고친다. 컵 스태킹 채점기.">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Jua&display=swap">
+<style>
+  /* 빨강·초록·흰색은 컵 색이라 UI 상태 표시에는 쓰지 않는다. 노랑 = 표시, 먹색 = 글자·선 */
+  :root {
+    --yellow: #FFC928;
+    --ink: #1B1A20;
+    --paper: #FFFFFF;
+    --tint: #EFEDE8;
+    --display: "Jua", "Apple SD Gothic Neo", sans-serif;
+    --gap: max(20px, env(safe-area-inset-left));
+    color-scheme: light;
+  }
+  html { height: 100%; }
+  * { box-sizing: border-box; min-width: 0; -webkit-tap-highlight-color: transparent; }
+  body {
+    margin: 0;
+    min-height: 100%;
+    display: grid;
+    grid-template: auto minmax(220px, 1fr) auto / minmax(0, 1fr);
+    grid-template-areas: "head" "view" "acts";
+    background: var(--yellow);
+    color: var(--ink);
+    font: 16px/1.5 "Pretendard", "Apple SD Gothic Neo", "Noto Sans KR", system-ui, sans-serif;
+    word-break: keep-all;
+  }
+
+  /* 안내 */
+  .head {
+    grid-area: head;
+    display: flex; align-items: center; gap: 16px;
+    padding: calc(16px + env(safe-area-inset-top)) var(--gap) 16px;
+  }
+  .copy { flex: 1; }
+  h1 { font: 400 26px/1.15 var(--display); margin: 0; }
+  #msg { margin: 6px 0 0; max-width: 32em; white-space: pre-line; text-wrap: pretty; }
+  #thumb { flex: none; width: 76px; padding: 0; border: 0; background: none; color: inherit; font-family: inherit; font-size: 13px; line-height: 1.3; cursor: pointer; }
+  #thumb img { display: block; width: 76px; height: 76px; margin-bottom: 4px; object-fit: cover; border-radius: 10px; }
+  [data-step=start] .head { padding-top: calc(32px + env(safe-area-inset-top)); }
+  [data-step=start] h1 { font-size: clamp(48px, 15vw, 72px); line-height: 1; }
+  [data-step=start] #msg { margin-top: 14px; }
+  [data-step=result] h1 { font-size: 64px; line-height: 1; font-variant-numeric: tabular-nums; }
+  [data-step=result] h1 small { font-size: 26px; }
+
+  /* 탑 그림 · 사진 */
+  .view { grid-area: view; position: relative; }
+  .view > * { position: absolute; inset: 0; margin: auto; }
+  .view .tower { width: 100%; height: 100%; padding: 12px var(--gap) 0; }
+  #photo { max-width: 100%; max-height: 100%; }
+  [data-step=result] .view .tower { padding: 16px var(--gap); }
+  body:not([data-step=start]) .view { background: var(--ink); }
+
+  .cup { fill: var(--paper); }
+  .cup .rim { fill: var(--ink); fill-opacity: .13; }
+  .cup.R { fill: #E5352B; }
+  .cup.G { fill: #3FA535; }
+  .cup.X { fill: #8D8A96; }
+  .cup.N { fill: none; stroke: #8D8A96; stroke-width: 4; stroke-dasharray: 14 10; }
+  .cup.N .rim { display: none; }
+  .badge circle { fill: var(--yellow); stroke: var(--ink); stroke-width: 6; }
+  .badge path { fill: none; stroke: var(--ink); stroke-width: 9; stroke-linecap: round; stroke-linejoin: round; }
+  [role=button] { cursor: pointer; }
+  [role=button]:focus-visible { outline: none; }
+  [role=button]:focus-visible .cup { stroke: #6C9BFF; stroke-width: 9; }
+
+  @media (prefers-reduced-motion: no-preference) {
+    [data-step=start] .cup { animation: stack .4s cubic-bezier(.3, 1.3, .5, 1) both; animation-delay: calc(var(--n) * 25ms); }
+    @keyframes stack { from { opacity: 0; translate: 0 -60px; } }
+  }
+
+  /* 조작부 */
+  .acts {
+    grid-area: acts;
+    display: grid; grid-template-columns: 1fr 1fr; gap: 10px;
+    background: var(--paper);
+    padding: 16px var(--gap) calc(16px + env(safe-area-inset-bottom));
+  }
+  .btn {
+    display: grid; place-items: center;
+    min-height: 54px; padding: 8px 12px;
+    border: 0; border-radius: 14px;
+    background: var(--tint); color: var(--ink);
+    font: inherit; font-weight: 600; line-height: 1.2;
+    text-align: center; cursor: pointer;
+  }
+  .btn.main { background: var(--ink); color: var(--paper); }
+  .btn:active { transform: scale(.97); }
+  .btn:focus-visible, .btn:has(:focus-visible), .opt :focus-visible { outline: 3px solid #2F6BFF; outline-offset: 2px; }
+  .btn input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+  .wide { grid-column: 1 / -1; }
+  .opt { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .opt label { display: flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; }
+  .fix { justify-content: flex-start; gap: 20px; margin: 0; padding: 0; border: 0; }
+  .fix legend { float: left; padding: 0; }
+  .opt input { width: 22px; height: 22px; margin: 0; accent-color: var(--ink); }
+  .opt button {
+    min-height: 44px; padding: 0; border: 0; background: none; color: inherit; font: inherit;
+    text-decoration: underline; text-underline-offset: 4px; cursor: pointer;
+  }
+
+  /* 단계별로 필요한 것만 */
+  [data-step=start] :is(#thumb, #photo, #stop, .opt),
+  [data-step=busy] :is(#thumb, .tower, .opt, .pick),
+  [data-step=error] :is(#thumb, .tower, #stop, .fix, .opt label),
+  [data-step=result] #stop,
+  [data-step=result] #photo,
+  [data-step=result].see-photo .tower { display: none; }
+  [data-step=result].see-photo #photo { display: block; }
+  [data-step=busy] #photo { animation: look 1.6s ease-in-out infinite alternate; }
+  @keyframes look { to { opacity: .55; } }
+  @media (prefers-reduced-motion: reduce) { #photo { animation: none !important; } }
+
+  /* 가로 화면 */
+  @media (min-aspect-ratio: 1/1) {
+    body { grid-template: auto minmax(0, 1fr) / clamp(300px, 34vw, 420px) minmax(0, 1fr); grid-template-areas: "head view" "acts view"; }
+    .head { flex-direction: column-reverse; align-items: flex-start; padding-top: calc(32px + env(safe-area-inset-top)); padding-left: max(28px, env(safe-area-inset-left)); }
+    .copy { flex: none; }
+    [data-step=start] .head { padding-top: calc(48px + env(safe-area-inset-top)); }
+    #thumb, #thumb img { width: 120px; }
+    #thumb img { height: 120px; }
+    [data-step=start] h1 { font-size: clamp(48px, 6.5vw, 84px); }
+    .acts { background: none; align-content: start; padding-left: max(28px, env(safe-area-inset-left)); padding-bottom: calc(28px + env(safe-area-inset-bottom)); }
+    .btn:not(.main) { background: var(--paper); }
+    .view .tower { padding: 32px 32px 0; }
+  }
+  @media (min-aspect-ratio: 1/1) and (max-height: 520px) {
+    #thumb img { height: 60px; }
+  }
+</style>
+</head>
+<body data-step="start">
+<header class="head">
+  <div class="copy" aria-live="polite">
+    <h1 id="head"></h1>
+    <p id="msg"></p>
+  </div>
+  <button id="thumb"><img id="thumbImg" alt=""><span id="thumbText">사진 보기</span></button>
+</header>
+
+<main class="view">
+  <svg class="tower" id="tower" viewBox="-350 -364 700 936" preserveAspectRatio="xMidYMax meet"></svg>
+  <img id="photo" alt="채점할 사진">
+</main>
+
+<div class="acts">
+  <div class="opt">
+    <label><input type="checkbox" id="mirror" checked switch> 좌우 반전 허용</label>
+    <button id="again">다시 분석</button>
+  </div>
+  <fieldset class="opt fix">
+    <legend>탭하면 고칠 것</legend>
+    <label><input type="radio" name="fix" id="fixColor" checked> 색</label>
+    <label><input type="radio" name="fix" id="fixFlip"> 뒤집힘</label>
+  </fieldset>
+  <label class="btn pick">앨범에서 선택<input type="file" id="album" accept="image/*"></label>
+  <label class="btn main pick">사진 찍기<input type="file" id="camera" accept="image/*" capture="environment"></label>
+  <button class="btn wide" id="stop">취소</button>
+</div>
+
+<script>
+{
+// 정답 (위→아래, 왼→오). R=빨강 G=초록 W=흰색
+const ANS = ['R', 'G', 'R', 'WG', 'GRW', 'RWWG', 'WGRGR', 'GRWRGW', 'RWGGWRW'];
+// 뒤집어야(넓은 쪽이 위) 하는 컵 번호. 맨 위가 0번
+const FLIPPED = [1];
+
+// Claude에게 보내는 지시문. 정답을 알려주면 정답대로 봤다고 할 수 있어서 일부러 넣지 않는다
+const PROMPT = `The photo should show a tower of paper cups. A complete tower has 9 rows with 1, 1, 1, 2, 3, 4, 5, 6, 7 cups from top to bottom (30 cups). Report what is really in this photo. People build it wrong: colors can be in any order, any cup can be upside down, cups can be missing. Never fill in what a regular pattern would suggest; look at every cup separately.
+
+For each row from top to bottom, list its cups from left to right. Each cup is two letters:
+1) color: R = red, G = green, W = white, N = there is no cup in that place, X = a cup of another color. Judge colors relative to the lighting: under warm light a white cup looks cream or yellowish, in shade it looks gray.
+2) direction: D = the wide end is at the bottom (outline gets wider downward), U = the wide end is at the top (outline gets narrower downward). Compare the cup's width at its own top edge and its own bottom edge.
+
+Reply with only JSON. If there is no such tower: {"found":false}
+Otherwise, with exactly 9 rows of 1, 1, 1, 2, 3, 4, 5, 6, 7 entries: {"found":true,"rows":[["WD"],["WU"],["GD"],["RD","RD"],...]}`;
+
+const $ = id => document.getElementById(id);
+const cups = ANS.flatMap((row, j) => [...row].map((a, i) => ({ row: j, i, a, m: row[row.length - 1 - i], x: (i - (row.length - 1) / 2) * 100, y: (j - 3) * 104 })));
+const NAME = { R: '빨강', G: '초록', W: '흰색', N: '컵 없음', X: '다른 색' };
+const NEXT = { R: 'G', G: 'W', W: 'N', N: 'R', X: 'R' };
+const ERROR = {
+  none: '이 페이지는 Claude에 로그인한 상태에서 열어야 채점할 수 있어요.',
+  no_tower: '탑 전체가 나오게 정면에서 다시 찍어 주세요.',
+  misread: '컵 배열을 제대로 읽지 못했어요. 다시 분석하거나 다시 찍어 주세요.',
+  bad_photo: '이 사진은 열 수 없어요. JPG나 PNG 사진을 골라 주세요.',
+  not_granted: 'Claude 사용을 허용해야 채점할 수 있어요. 페이지를 새로고침한 뒤 허용해 주세요.',
+  sampling_disabled: '이 계정에서는 Claude를 사용할 수 없어요.',
+  images_unavailable: '지금 화면에서는 사진을 Claude에 보낼 수 없어요. claude.ai에서 열어 주세요.',
+  rate_limited: 'Claude 사용 한도에 걸렸어요. 잠시 뒤에 다시 분석해 주세요.',
+  session_expired: 'Claude에 다시 로그인해 주세요.',
+};
+ERROR.invalid_json = ERROR.misread;
+ERROR.image_rejected = ERROR.bad_photo;
+
+let blob = null, reads = null, ctl = null, clock = 0; // reads: 컵 30개의 {c: 색, f: 뒤집힘}
+const askClaude = window.claude?.use ? window.claude.use('sample').catch(() => null) : Promise.resolve(null);
+
+function show(step, head, msg) {
+  document.body.dataset.step = step;
+  document.body.classList.remove('see-photo');
+  $('thumbText').textContent = '사진 보기';
+  if (step === 'start') $('head').innerHTML = '컵 쌓기<br>채점'; else $('head').textContent = head;
+  $('msg').textContent = msg;
+  clearInterval(clock);
+}
+
+// 컵 탑 그림. state(컵, 번호) → { c: 색, f: 뒤집힘, bad: 'color' | 'flip' | null }
+function tower(state, tappable) {
+  $('tower').innerHTML = cups.map((cup, i) => {
+    const { c, f, bad } = state(cup, i);
+    const label = `위에서 ${cup.row + 1}번째 줄, 왼쪽에서 ${cup.i + 1}번째 컵. ${NAME[c]}${f ? ', 뒤집힘' : ''}. ${bad ? '틀림' : '맞음'}`;
+    return `<g transform="translate(${cup.x} ${cup.y})"${tappable ? ` role="button" tabindex="0" data-i="${i}" aria-label="${label}"` : ''}>
+      <g${f ? ' transform="rotate(180)"' : ''}><g class="cup ${c}" style="--n:${cups.length - i}"><path d="M-28-50h56q5 0 6 5l11 87h-90l11-87q1-5 6-5z"/><rect class="rim" x="-48" y="36" width="96" height="14" rx="7"/></g></g>
+      ${bad ? `<g class="badge"><circle r="31"/><path d="${bad === 'color' ? 'M-11-11 11 11M11-11-11 11' : 'M0-17V17M-9-9 0-18 9-9M-9 9 0 18 9 9'}"/></g>` : ''}</g>`;
+  }).join('');
+  $('tower').toggleAttribute('aria-hidden', !tappable);
+}
+
+function showStart() {
+  show('start', '', '탑 전체가 나오게 정면에서 찍으면 Claude가 채점해요.');
+  tower((_, i) => ({ c: 'W', f: FLIPPED.includes(i) }));
+}
+
+function showResult() {
+  const colorOK = (i, mir) => reads[i].c === (mir ? cups[i].m : cups[i].a), flipOK = i => reads[i].f === FLIPPED.includes(i);
+  const count = mir => cups.filter((_, i) => colorOK(i, mir) && flipOK(i)).length;
+  const mir = $('mirror').checked && count(true) > count(false);
+  const bad = cups.map((_, i) => !colorOK(i, mir) ? 'color' : !flipOK(i) ? 'flip' : null), n = k => bad.filter(b => b === k).length;
+  const why = [n('color') && `✕ 색이 다르거나 없는 컵 ${n('color')}개`, n('flip') && `↕ 방향이 틀린 컵 ${n('flip')}개`].filter(Boolean).join('\n');
+  show('result', '', (why || '모두 맞았어요!') + (mir ? ' (좌우 반전 기준)' : '') + '\n잘못 읽힌 컵은 탭해서 고치세요.');
+  $('head').innerHTML = `${count(mir)}<small> / ${cups.length}점</small>`;
+  tower((_, i) => ({ ...reads[i], bad: bad[i] }), true);
+}
+
+// Claude의 답 { found, rows: [["RD"], ...] } → 컵 30개. 모양이 안 맞으면 misread
+function parse(answer) {
+  if (answer?.found === false) throw { code: 'no_tower' };
+  const rows = answer?.rows;
+  const ok = Array.isArray(rows) && rows.length === ANS.length && rows.every((r, j) => Array.isArray(r) && r.length === ANS[j].length && r.every(t => /^([RGWX][DU]|N[DU]?)$/.test(t)));
+  if (!ok) throw { code: 'misread' };
+  return rows.flat().map(t => ({ c: t[0], f: t[1] === 'U' }));
+}
+
+async function analyze() {
+  ctl?.abort();
+  const my = ctl = new AbortController();
+  reads = null;
+  show('busy', 'Claude가 보고 있어요', '컵 30개를 하나씩 확인하는 중이에요. 1분쯤 걸릴 수 있어요.');
+  const since = Date.now(), tick = () => { $('stop').textContent = `취소 (${Math.round((Date.now() - since) / 1000)}초)`; };
+  tick();
+  clock = setInterval(tick, 1000);
+  try {
+    const sample = await askClaude;
+    if (!sample) throw { code: 'none' };
+    if (!(await sample.limits()).images) throw { code: 'images_unavailable' };
+    const answer = await sample.json(PROMPT, { images: [blob], modelTier: 'complex', signal: my.signal, cache: false });
+    if (my.signal.aborted) return;
+    reads = parse(answer);
+    showResult();
+  } catch (e) {
+    if (my.signal.aborted) return;
+    show('error', e?.code === 'no_tower' ? '컵 탑을 못 찾았어요' : '채점하지 못했어요', ERROR[e?.code] ?? '연결에 문제가 있었어요. 다시 분석해 주세요.');
+  }
+}
+
+for (const id of ['album', 'camera']) $(id).onchange = async () => {
+  const file = $(id).files[0];
+  $(id).value = ''; // 같은 사진을 다시 골라도 동작하게
+  if (!file) return;
+  ctl?.abort();
+  try {
+    const im = new Image();
+    await new Promise((ok, no) => { im.onload = ok; im.onerror = no; im.src = URL.createObjectURL(file); });
+    const k = Math.min(1, 2400 / Math.max(im.width, im.height)), c = document.createElement('canvas');
+    c.width = im.width * k; c.height = im.height * k;
+    c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+    URL.revokeObjectURL(im.src);
+    blob = await new Promise(done => c.toBlob(done, 'image/jpeg', .92));
+    URL.revokeObjectURL($('photo').src);
+    $('photo').src = $('thumbImg').src = URL.createObjectURL(blob);
+  } catch {
+    blob = null;
+    showStart();
+    $('msg').textContent = ERROR.bad_photo;
+    return;
+  }
+  analyze();
+};
+
+function fix(target) {
+  const g = target.closest('[data-i]');
+  if (!g) return;
+  const i = +g.dataset.i, r = reads[i];
+  if ($('fixFlip').checked) r.f = !r.f; else r.c = NEXT[r.c];
+  showResult();
+  $('tower').querySelector(`[data-i="${i}"]`).focus({ preventScroll: true });
+}
+$('tower').onclick = e => fix(e.target);
+$('tower').onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fix(e.target); } };
+$('thumb').onclick = () => { $('thumbText').textContent = document.body.classList.toggle('see-photo') ? '결과 보기' : '사진 보기'; };
+$('mirror').onchange = showResult;
+$('again').onclick = analyze;
+$('stop').onclick = () => { ctl?.abort(); showStart(); };
+showStart();
+}
+</script>
+</body>
+</html>
