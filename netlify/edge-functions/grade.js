@@ -13,7 +13,7 @@ For each row from top to bottom, list its cups from left to right. Each cup is t
 1) color: R = red, G = green, W = white, N = there is no cup in that place, X = a cup of another color. Judge colors relative to the lighting: under warm light a white cup looks cream or yellowish, in shade it looks gray.
 2) direction: D = the wide end is at the bottom (outline gets wider downward), U = the wide end is at the top (outline gets narrower downward). Compare the cup's width at its own top edge and its own bottom edge.
 
-Reply with only JSON. If there is no such tower: {"found":false}
+Reply with only JSON. If you can see any stack of cups, report it, even when it is incomplete, far away, blurry, tilted, partly cut off or on a busy background: work out from the overall shape which row is which, and put N in places you find no cup. Only if the photo has no stacked cups at all: {"found":false}
 Otherwise, with exactly 9 rows of 1, 1, 1, 2, 3, 4, 5, 6, 7 entries: {"found":true,"rows":[["WD"],["WU"],["GD"],["RD","RD"],...]}`;
 
 const SCHEMA = {
@@ -29,8 +29,8 @@ async function grade(bytes, signal) {
   const ask = (model, speed) => client.beta.messages.create({
     model,
     speed,
-    max_tokens: 16000,
-    output_config: { effort: 'low', format: { type: 'json_schema', schema: SCHEMA } },
+    max_tokens: 32000,
+    output_config: { effort: 'high', format: { type: 'json_schema', schema: SCHEMA } },
     betas: ['server-side-fallback-2026-07-01'],
     fallbacks: 'default',
     messages: [{ role: 'user', content: [

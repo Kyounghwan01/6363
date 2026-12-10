@@ -199,7 +199,7 @@ For each row from top to bottom, list its cups from left to right. Each cup is t
 1) color: R = red, G = green, W = white, N = there is no cup in that place, X = a cup of another color. Judge colors relative to the lighting: under warm light a white cup looks cream or yellowish, in shade it looks gray.
 2) direction: D = the wide end is at the bottom (outline gets wider downward), U = the wide end is at the top (outline gets narrower downward). Compare the cup's width at its own top edge and its own bottom edge.
 
-Reply with only JSON. If there is no such tower: {"found":false}
+Reply with only JSON. If you can see any stack of cups, report it, even when it is incomplete, far away, blurry, tilted, partly cut off or on a busy background: work out from the overall shape which row is which, and put N in places you find no cup. Only if the photo has no stacked cups at all: {"found":false}
 Otherwise, with exactly 9 rows of 1, 1, 1, 2, 3, 4, 5, 6, 7 entries: {"found":true,"rows":[["WD"],["WU"],["GD"],["RD","RD"],...]}`;
 
 const $ = id => document.getElementById(id);
@@ -295,7 +295,7 @@ async function analyze() {
   reads = null;
   $('draft').hidden = $('next').hidden = link !== 'server';
   $('next').disabled = true; // 채점이 끝나야 넘어갈 수 있다
-  show('busy', 'Claude가 보고 있어요', '1분쯤 걸릴 수 있어요.' + (link === 'server' ? ' 기다리는 동안 조 정보를 적어 두세요.' : ''));
+  show('busy', 'Claude가 보고 있어요', '잠시만 기다려 주세요.' + (link === 'server' ? ' 기다리는 동안 조 정보를 적어 두세요.' : ''));
   const since = Date.now(), tick = () => { $('stop').textContent = `취소 (${Math.round((Date.now() - since) / 1000)}초)`; };
   tick();
   clock = setInterval(tick, 1000);
