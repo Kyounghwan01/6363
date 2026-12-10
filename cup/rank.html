@@ -134,10 +134,11 @@ async function refresh() {
   if ((await api('GET')).error && !busy) $('msg').textContent = teams.length ? '최신 순위를 불러오지 못했어요. 다시 연결하는 중…' : '랭킹을 불러오지 못했어요. 다시 연결하는 중…';
 }
 
-function open(correct) {
+function open() {
   form.reset();
+  // 채점을 기다리며 적어 둔 조 정보와 맞힌 개수를 채운다
+  for (const [k, v] of Object.entries(JSON.parse(sessionStorage.getItem('draft') ?? '{}'))) if (f[k]) f[k].value = v;
   $('bad').textContent = '';
-  if (correct) f.correct.value = correct;
   form.oninput();
   $('dialog').showModal();
 }
@@ -156,7 +157,7 @@ form.onsubmit = async e => {
   busy = $('save').disabled = false;
   if (!r) return;
   if (r.error) $('bad').textContent = r.error === 'invalid' ? '입력한 값을 다시 확인해 주세요.' : FAIL;
-  else $('dialog').close();
+  else { sessionStorage.removeItem('draft'); $('dialog').close(); }
 };
 
 $('reset').onclick = async () => {
@@ -166,15 +167,19 @@ $('reset').onclick = async () => {
   busy = $('reset').disabled = false;
 };
 
-$('open').onclick = () => open();
+$('open').onclick = open;
 $('cancel').onclick = () => $('dialog').close();
 refresh();
 setInterval(refresh, 5000);
 document.addEventListener('visibilitychange', refresh);
 
-// 채점 화면에서 넘어오면 맞힌 개수를 채워 연다
+// 채점 화면에서 넘어오면 바로 연다
 const correct = new URLSearchParams(location.search).get('correct');
-if (/^\d{1,3}$/.test(correct)) { history.replaceState(null, '', location.pathname); open(correct); }
+if (/^\d{1,3}$/.test(correct)) {
+  sessionStorage.setItem('draft', JSON.stringify({ ...JSON.parse(sessionStorage.getItem('draft') ?? '{}'), correct }));
+  history.replaceState(null, '', location.pathname);
+  open();
+}
 </script>
 </body>
 </html>

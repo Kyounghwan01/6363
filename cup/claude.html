@@ -106,9 +106,19 @@
     text-decoration: underline; text-underline-offset: 4px; cursor: pointer;
   }
 
-  /* 단계별로 필요한 것만 */
+  /* 채점을 기다리며 미리 적는 조 정보 */
+  #draft { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 0; }
+  #draft label { display: grid; gap: 4px; font-weight: 600; }
+  #draft input { width: 100%; min-height: 48px; padding: 8px 14px; border: 2px solid var(--tint); border-radius: 12px; background: var(--paper); color: inherit; font: inherit; font-size: 18px; }
+  #draft input:focus-visible { outline: 3px solid #2F6BFF; outline-offset: 2px; }
+  #stop:has(+ #next[hidden]), [data-step=ready] #next { grid-column: 1 / -1; }
+  .btn:disabled { opacity: .4; transform: none; cursor: default; }
+
+  /* 단계별로 필요한 것만. ready = 조 정보를 적는 사이 채점이 끝남 */
+  body:not([data-step=busy], [data-step=ready]) :is(#draft, #next), #draft[hidden], #next[hidden],
+  [data-step=ready] #stop,
   [data-step=start] :is(#thumb, #photo, #stop, .opt),
-  [data-step=busy] :is(#thumb, .tower, .opt, .pick, #rank),
+  :is([data-step=busy], [data-step=ready]) :is(#thumb, .tower, .opt, .pick, #rank),
   #rank[hidden],
   [data-step=error] :is(#thumb, .tower, #stop, .fix, .opt label),
   [data-step=result] #stop,
@@ -153,6 +163,12 @@
 </main>
 
 <div class="acts">
+  <form id="draft" hidden>
+    <label>조 이름<input name="name" maxlength="20" autocomplete="off" placeholder="예: 1조"></label>
+    <label>관찰 횟수<input name="seen" type="number" inputmode="numeric" min="0" max="999"></label>
+    <label>끝낸 시간 (분)<input name="min" type="number" inputmode="numeric" min="0" max="999"></label>
+    <label>초<input name="sec" type="number" inputmode="numeric" min="0" max="59"></label>
+  </form>
   <div class="opt">
     <label><input type="checkbox" id="mirror" checked switch> 좌우 반전 허용</label>
     <button id="again">다시 분석</button>
@@ -165,7 +181,8 @@
   <label class="btn pick">앨범에서 선택<input type="file" id="album" accept="image/*"></label>
   <label class="btn main pick">사진 찍기<input type="file" id="camera" accept="image/*" capture="environment"></label>
   <a class="btn wide" id="rank" href="/rank.html">랭킹 보기</a>
-  <button class="btn wide" id="stop">취소</button>
+  <button class="btn" id="stop">취소</button>
+  <button class="btn main" id="next" hidden disabled>결과 보기</button>
 </div>
 
 <script>
@@ -276,7 +293,9 @@ async function analyze() {
   ctl?.abort();
   const my = ctl = new AbortController();
   reads = null;
-  show('busy', 'Claude가 보고 있어요', '컵 30개를 하나씩 확인하는 중이에요. 1분쯤 걸릴 수 있어요.');
+  $('draft').hidden = $('next').hidden = link !== 'server';
+  $('next').disabled = true; // 채점이 끝나야 넘어갈 수 있다
+  show('busy', 'Claude가 보고 있어요', '1분쯤 걸릴 수 있어요.' + (link === 'server' ? ' 기다리는 동안 조 정보를 적어 두세요.' : ''));
   const since = Date.now(), tick = () => { $('stop').textContent = `취소 (${Math.round((Date.now() - since) / 1000)}초)`; };
   tick();
   clock = setInterval(tick, 1000);
@@ -289,7 +308,11 @@ async function analyze() {
     if (my.signal.aborted) return;
     if (answer?.error) throw { code: answer.error };
     reads = parse(answer);
-    showResult();
+    // 조 정보를 적고 있었으면 화면을 바꾸지 않고, 다 적은 뒤 버튼으로 넘어가게 한다
+    if ($('draft').contains(document.activeElement) || [...$('draft').elements].some(input => input.value)) {
+      show('ready', '채점이 끝났어요', '다 적었으면 결과를 확인하세요.');
+      $('next').disabled = false;
+    } else showResult();
   } catch (e) {
     if (my.signal.aborted) return;
     show('error', e?.code === 'no_tower' ? '컵 탑을 못 찾았어요' : '채점하지 못했어요', ERROR[e?.code] ?? '연결에 문제가 있었어요. 다시 분석해 주세요.');
@@ -334,6 +357,15 @@ $('thumb').onclick = () => { $('thumbText').textContent = document.body.classLis
 $('mirror').onchange = showResult;
 $('again').onclick = analyze;
 $('stop').onclick = () => { ctl?.abort(); showStart(); };
+$('next').onclick = showResult;
+// 적은 조 정보는 이 탭에 담아 두고 rank.html이 꺼내 쓴다. 랭킹에 저장하고 돌아오면 비워진다
+if (link === 'server') {
+  $('draft').oninput = () => sessionStorage.setItem('draft', JSON.stringify(Object.fromEntries(new FormData($('draft')))));
+  addEventListener('pageshow', () => {
+    const draft = JSON.parse(sessionStorage.getItem('draft') ?? '{}');
+    for (const input of $('draft').elements) input.value = draft[input.name] ?? '';
+  });
+}
 showStart();
 }
 </script>
