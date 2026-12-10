@@ -5,7 +5,7 @@ import { deepStrictEqual as eq } from 'node:assert';
 let sent, reply;
 globalThis.Netlify = { env: { get: () => 'test' } };
 globalThis.fetch = async (url, init) => { sent = { url: String(url), key: new Headers(init.headers).get('authorization'), body: JSON.parse(init.body) }; return reply(); };
-console.error = () => {}; // 일부러 낸 오류의 기록은 숨긴다
+console.error = console.warn = console.info = () => {}; // 일부러 낸 오류의 기록은 숨긴다
 const { default: handle } = await import('../netlify/edge-functions/grade.js');
 
 const jpeg = new Uint8Array([0xff, 0xd8, 1, 2]);
@@ -25,6 +25,12 @@ for (const [r, error] of [
   [ok('{"fou', 'max_tokens'), 'misread'], [ok('{"fou'), 'misread'], [err(429, 'slow'), 'rate_limited'], [err(402, 'billing'), 'no_credit'],
   [err(400, 'Your credit balance is too low'), 'no_credit'], [err(400, 'bad image'), 'bad_photo'], [err(401, 'bad key'), 'server'],
 ]) { reply = r; eq(await answer(post()), { error }); }
+
+// 앞 모델이 막히면 다음 모델로 묻는다
+const asked = [];
+reply = () => { asked.push(`${sent.body.model} ${sent.body.speed}`); return (sent.body.speed === 'fast' ? err(429, 'fast limit') : ok('{"found":false,"rows":[]}'))(); };
+eq(await answer(post()), { found: false, rows: [] });
+eq(asked, ['claude-fable-5-2 fast', 'claude-opus-5-5 fast', 'claude-opus-5-5 standard']);
 
 sent = null;
 eq((await post(jpeg, 'https://evil.test')).status, 403);

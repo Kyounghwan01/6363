@@ -24,18 +24,28 @@ const MAX_BYTES = 3.5 * 1024 * 1024;
 
 async function grade(bytes, signal) {
   // 주소를 못박아 Netlify AI Gateway(Netlify 크레딧 차감)로 가지 않고 내 API 키만 쓰게 한다
-  const client = new Anthropic({ apiKey: Netlify.env.get('ANTHROPIC_API_KEY'), baseURL: 'https://api.anthropic.com', timeout: 150_000, maxRetries: 1 });
-  const message = await client.beta.messages.create({
-    model: 'claude-opus-5-5',
+  const client = new Anthropic({ apiKey: Netlify.env.get('ANTHROPIC_API_KEY'), baseURL: 'https://api.anthropic.com', timeout: 150_000 });
+  const start = Date.now();
+  const ask = (model, speed) => client.beta.messages.create({
+    model,
+    speed,
     max_tokens: 16000,
-    output_config: { effort: 'high', format: { type: 'json_schema', schema: SCHEMA } },
+    output_config: { effort: 'low', format: { type: 'json_schema', schema: SCHEMA } },
     betas: ['server-side-fallback-2026-07-01'],
     fallbacks: 'default',
     messages: [{ role: 'user', content: [
       { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: Buffer.from(bytes).toString('base64') } },
       { type: 'text', text: PROMPT },
     ] }],
-  }, { signal });
+  }, { signal, maxRetries: speed === 'fast' ? 0 : 1 });
+  // 가장 정확한 모델의 고속 모드로 먼저 묻고, 한도에 걸리거나 쓸 수 없는 계정이면 다음 것으로 묻는다
+  const next = (model, speed) => e => {
+    if (signal.aborted || e instanceof Anthropic.APIConnectionTimeoutError) throw e;
+    console.warn('다음 모델로:', e.message);
+    return ask(model, speed);
+  };
+  const message = await ask('claude-fable-5-2', 'fast').catch(next('claude-opus-5-5', 'fast')).catch(next('claude-opus-5-5', 'standard'));
+  console.info(`채점 ${((Date.now() - start) / 1000).toFixed(1)}초, ${message.model} ${message.usage.speed}, 출력 ${message.usage.output_tokens}토큰`);
   if (message.stop_reason !== 'end_turn') throw new Error(`stop_reason: ${message.stop_reason}`);
   return JSON.parse(message.content.filter(b => b.type === 'text').map(b => b.text).join(''));
 }
