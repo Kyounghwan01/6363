@@ -1,8 +1,9 @@
-// 컵 채점 서버 (Deno Deploy). 채점 페이지를 보여 주고, 받은 사진을 Claude API로 채점한다.
-// 비밀 환경변수 ANTHROPIC_API_KEY 필요. 시험: deno test -A cup/server_test.js
-import Anthropic from 'npm:@anthropic-ai/sdk@1';
+// 컵 채점 서버 (Vercel 함수). cup/claude.html이 보낸 사진을 Claude API로 채점한다.
+// 비밀 환경변수 ANTHROPIC_API_KEY 필요. 시험: node cup/grade.test.js
+import { readFileSync } from 'node:fs';
+import Anthropic from '@anthropic-ai/sdk';
 
-const html = Deno.readTextFileSync(new URL('claude.html', import.meta.url));
+const html = readFileSync(new URL('../cup/claude.html', import.meta.url), 'utf8');
 // 지시문은 페이지에 있는 것 하나만 쓴다. 브라우저에서 받으면 아무 질문이나 보내는 데 악용될 수 있어 서버가 직접 읽는다
 const PROMPT = html.match(/const PROMPT = `([^`]+)`;/)[1];
 const CUP = [...'RGWNX'].flatMap(c => [c + 'D', c + 'U']);
@@ -23,7 +24,7 @@ async function grade(bytes, signal) {
     betas: ['server-side-fallback-2026-07-01'],
     fallbacks: 'default',
     messages: [{ role: 'user', content: [
-      { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: bytes.toBase64() } },
+      { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: Buffer.from(bytes).toString('base64') } },
       { type: 'text', text: PROMPT },
     ] }],
   }, { signal });
@@ -43,12 +44,9 @@ function code(e) {
 
 const fail = (error, status) => Response.json({ error }, { status });
 
-export async function handle(req) {
-  const url = new URL(req.url);
-  if (url.pathname === '/' && req.method === 'GET') return new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8' } });
-  if (url.pathname !== '/grade' || req.method !== 'POST') return new Response('없는 주소예요.', { status: 404 });
+export async function POST(req) {
   // 이 페이지에서 보낸 요청만 받는다
-  if (req.headers.get('origin')?.replace(/^https?:/, '') !== `//${url.host}`) return fail('server', 403);
+  if (req.headers.get('origin')?.replace(/^https?:/, '') !== `//${req.headers.get('host')}`) return fail('server', 403);
   if (+req.headers.get('content-length') > MAX_BYTES) return fail('bad_photo', 413);
   const bytes = new Uint8Array(await req.arrayBuffer());
   if (bytes.length > MAX_BYTES || bytes[0] !== 0xff || bytes[1] !== 0xd8) return fail('bad_photo', 413);
@@ -57,14 +55,14 @@ export async function handle(req) {
   recent.push(Date.now());
 
   // 1분 동안 응답이 없으면 iPhone Safari가 연결을 끊는다. 채점하는 동안 공백을 흘려보내고 끝에 JSON을 붙인다
-  const stop = new AbortController(), enc = new TextEncoder();
+  const stop = new AbortController(), signal = AbortSignal.any([stop.signal, req.signal]), enc = new TextEncoder();
   let timer;
   return new Response(new ReadableStream({
     start(out) {
       timer = setInterval(() => out.enqueue(enc.encode(' ')), 5000);
-      grade(bytes, stop.signal).catch(e => stop.signal.aborted ? null : { error: code(e) }).then(answer => {
+      grade(bytes, signal).catch(e => signal.aborted ? null : { error: code(e) }).then(answer => {
         clearInterval(timer);
-        if (stop.signal.aborted) return;
+        if (signal.aborted) return;
         out.enqueue(enc.encode(JSON.stringify(answer)));
         out.close();
       });
@@ -72,5 +70,3 @@ export async function handle(req) {
     cancel() { clearInterval(timer); stop.abort(); }, // 취소를 누르면 채점도 멈춰 요금을 아낀다
   }), { headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
 }
-
-if (import.meta.main) Deno.serve(handle);

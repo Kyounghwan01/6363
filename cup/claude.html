@@ -277,7 +277,7 @@ async function analyze() {
     const sample = await askClaude;
     if (link !== 'ok' && link !== 'server') throw { code: link };
     const answer = link === 'server'
-      ? await (await fetch('/grade', { method: 'POST', body: blob, signal: my.signal })).json()
+      ? await (await fetch('/api/grade', { method: 'POST', body: blob, signal: my.signal })).json()
       : await sample.json(PROMPT, { images: [blob], modelTier: 'complex', signal: my.signal, cache: false });
     if (my.signal.aborted) return;
     if (answer?.error) throw { code: answer.error };

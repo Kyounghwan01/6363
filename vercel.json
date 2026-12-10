@@ -1,0 +1,4 @@
+{
+  "redirects": [{ "source": "/", "destination": "/cup/claude.html", "permanent": false }],
+  "functions": { "api/grade.js": { "includeFiles": "cup/claude.html", "supportsCancellation": true } }
+}

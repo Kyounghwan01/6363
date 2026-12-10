@@ -1,4 +1,4 @@
-// 컵 탑 자동 탐지 점검: node cup/test.js
+// 컵 탑 자동 탐지 점검: node cup/test.cjs
 const assert = require('assert'), html = require('fs').readFileSync(__dirname + '/index.html', 'utf8');
 const src = html.match(/const ANS[\s\S]*?const mirrorAns.*/)[0] + '\n' + html.match(/\/\/ 자세 p[\s\S]*?function findTower[\s\S]*?\n}\n/)[0];
 const { findTower, readCups, readFlips, cups, FLIPPED } = new Function(src + 'return { findTower, readCups, readFlips, cups, FLIPPED }')();
