@@ -89,7 +89,7 @@
     border: 0; border-radius: 14px;
     background: var(--tint); color: var(--ink);
     font: inherit; font-weight: 600; line-height: 1.2;
-    text-align: center; cursor: pointer;
+    text-align: center; text-decoration: none; cursor: pointer;
   }
   .btn.main { background: var(--ink); color: var(--paper); }
   .btn:active { transform: scale(.97); }
@@ -108,7 +108,8 @@
 
   /* 단계별로 필요한 것만 */
   [data-step=start] :is(#thumb, #photo, #stop, .opt),
-  [data-step=busy] :is(#thumb, .tower, .opt, .pick),
+  [data-step=busy] :is(#thumb, .tower, .opt, .pick, #rank),
+  #rank[hidden],
   [data-step=error] :is(#thumb, .tower, #stop, .fix, .opt label),
   [data-step=result] #stop,
   [data-step=result] #photo,
@@ -163,6 +164,7 @@
   </fieldset>
   <label class="btn pick">앨범에서 선택<input type="file" id="album" accept="image/*"></label>
   <label class="btn main pick">사진 찍기<input type="file" id="camera" accept="image/*" capture="environment"></label>
+  <a class="btn wide" id="rank" href="/rank.html">랭킹 보기</a>
   <button class="btn wide" id="stop">취소</button>
 </div>
 
@@ -225,6 +227,9 @@ function show(step, head, msg) {
   if (step === 'start') $('head').innerHTML = '컵 쌓기<br>채점'; else $('head').textContent = head;
   $('msg').textContent = msg;
   $('go').hidden = !['outside', 'unavailable', 'images_unavailable'].includes(link);
+  $('rank').hidden = link !== 'server'; // 랭킹은 Netlify에서만 된다
+  $('rank').textContent = '랭킹 보기';
+  $('rank').href = '/rank.html';
   clearInterval(clock);
 }
 
@@ -253,6 +258,8 @@ function showResult() {
   const why = [n('color') && `✕ 색이 다르거나 없는 컵 ${n('color')}개`, n('flip') && `↕ 방향이 틀린 컵 ${n('flip')}개`].filter(Boolean).join('\n');
   show('result', '', (why || '모두 맞았어요!') + (mir ? ' (좌우 반전 기준)' : '') + '\n잘못 읽힌 컵은 탭해서 고치세요.');
   $('head').innerHTML = `${count(mir)}<small> / ${cups.length}점</small>`;
+  $('rank').textContent = '이 점수로 랭킹 등록';
+  $('rank').href = `/rank.html?correct=${count(mir)}`;
   tower((_, i) => ({ ...reads[i], bad: bad[i] }), true);
 }
 
