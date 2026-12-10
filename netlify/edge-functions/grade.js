@@ -1,23 +1,31 @@
-// 컵 채점 서버 (Vercel 함수). cup/claude.html이 보낸 사진을 Claude API로 채점한다.
+// 컵 채점 서버 (Netlify Edge Function). cup/claude.html이 보낸 사진을 Claude API로 채점한다.
 // 비밀 환경변수 ANTHROPIC_API_KEY 필요. 시험: node cup/grade.test.js
-import { readFileSync } from 'node:fs';
+import { Buffer } from 'node:buffer';
 import Anthropic from '@anthropic-ai/sdk';
 
-const html = readFileSync(new URL('../cup/claude.html', import.meta.url), 'utf8');
-// 지시문은 페이지에 있는 것 하나만 쓴다. 브라우저에서 받으면 아무 질문이나 보내는 데 악용될 수 있어 서버가 직접 읽는다
-const PROMPT = html.match(/const PROMPT = `([^`]+)`;/)[1];
-const CUP = [...'RGWNX'].flatMap(c => [c + 'D', c + 'U']);
+// ponytail: 같은 사람이 1분에 10번까지. 진짜 안전장치는 Console에서 자동 충전을 꺼 두는 것
+export const config = { path: '/api/grade', method: 'POST', rateLimit: { windowLimit: 10, windowSize: 60, aggregateBy: ['ip', 'domain'] } };
+
+// cup/claude.html의 PROMPT와 같아야 한다(시험이 확인). 브라우저에서 받으면 아무 질문이나 보내는 데 악용될 수 있어 서버에도 둔다
+const PROMPT = `The photo should show a tower of paper cups. A complete tower has 9 rows with 1, 1, 1, 2, 3, 4, 5, 6, 7 cups from top to bottom (30 cups). Report what is really in this photo. People build it wrong: colors can be in any order, any cup can be upside down, cups can be missing. Never fill in what a regular pattern would suggest; look at every cup separately.
+
+For each row from top to bottom, list its cups from left to right. Each cup is two letters:
+1) color: R = red, G = green, W = white, N = there is no cup in that place, X = a cup of another color. Judge colors relative to the lighting: under warm light a white cup looks cream or yellowish, in shade it looks gray.
+2) direction: D = the wide end is at the bottom (outline gets wider downward), U = the wide end is at the top (outline gets narrower downward). Compare the cup's width at its own top edge and its own bottom edge.
+
+Reply with only JSON. If there is no such tower: {"found":false}
+Otherwise, with exactly 9 rows of 1, 1, 1, 2, 3, 4, 5, 6, 7 entries: {"found":true,"rows":[["WD"],["WU"],["GD"],["RD","RD"],...]}`;
+
 const SCHEMA = {
   type: 'object', additionalProperties: false, required: ['found', 'rows'],
-  properties: { found: { type: 'boolean' }, rows: { type: 'array', items: { type: 'array', items: { type: 'string', enum: CUP } } } },
+  properties: { found: { type: 'boolean' }, rows: { type: 'array', items: { type: 'array', items: { type: 'string', enum: [...'RGWNX'].flatMap(c => [c + 'D', c + 'U']) } } } },
 };
 const MAX_BYTES = 3.5 * 1024 * 1024;
-// ponytail: 서버 한 대 기준 시간당 횟수 제한. 진짜 안전장치는 Console에서 자동 충전을 꺼 두는 것
-const MAX_PER_HOUR = 100;
-let recent = [];
 
 async function grade(bytes, signal) {
-  const message = await new Anthropic({ timeout: 150_000, maxRetries: 1 }).beta.messages.create({
+  // 주소를 못박아 Netlify AI Gateway(Netlify 크레딧 차감)로 가지 않고 내 API 키만 쓰게 한다
+  const client = new Anthropic({ apiKey: Netlify.env.get('ANTHROPIC_API_KEY'), baseURL: 'https://api.anthropic.com', timeout: 150_000, maxRetries: 1 });
+  const message = await client.beta.messages.create({
     model: 'claude-opus-5-5',
     max_tokens: 16000,
     output_config: { effort: 'high', format: { type: 'json_schema', schema: SCHEMA } },
@@ -35,7 +43,7 @@ async function grade(bytes, signal) {
 // 실패 원인 → 페이지의 ERROR 코드
 function code(e) {
   console.error(e);
-  if (!(e instanceof Anthropic.APIError)) return 'misread';
+  if (e instanceof SyntaxError || /^stop_reason/.test(e.message)) return 'misread';
   if (e.status === 402 || /credit balance/i.test(e.message)) return 'no_credit';
   if (e.status === 429) return 'rate_limited';
   if (e.status === 400) return 'bad_photo';
@@ -44,21 +52,19 @@ function code(e) {
 
 const fail = (error, status) => Response.json({ error }, { status });
 
-export async function POST(req) {
+export default async req => {
   // 이 페이지에서 보낸 요청만 받는다
-  if (req.headers.get('origin')?.replace(/^https?:/, '') !== `//${req.headers.get('host')}`) return fail('server', 403);
+  if (req.headers.get('origin')?.replace(/^https?:/, '') !== `//${new URL(req.url).host}`) return fail('server', 403);
   if (+req.headers.get('content-length') > MAX_BYTES) return fail('bad_photo', 413);
   const bytes = new Uint8Array(await req.arrayBuffer());
   if (bytes.length > MAX_BYTES || bytes[0] !== 0xff || bytes[1] !== 0xd8) return fail('bad_photo', 413);
-  recent = recent.filter(t => t > Date.now() - 3600_000);
-  if (recent.length >= MAX_PER_HOUR) return fail('rate_limited', 429);
-  recent.push(Date.now());
 
   // 1분 동안 응답이 없으면 iPhone Safari가 연결을 끊는다. 채점하는 동안 공백을 흘려보내고 끝에 JSON을 붙인다
   const stop = new AbortController(), signal = AbortSignal.any([stop.signal, req.signal]), enc = new TextEncoder();
   let timer;
   return new Response(new ReadableStream({
     start(out) {
+      out.enqueue(enc.encode(' '));
       timer = setInterval(() => out.enqueue(enc.encode(' ')), 5000);
       grade(bytes, signal).catch(e => signal.aborted ? null : { error: code(e) }).then(answer => {
         clearInterval(timer);
@@ -69,4 +75,4 @@ export async function POST(req) {
     },
     cancel() { clearInterval(timer); stop.abort(); }, // 취소를 누르면 채점도 멈춰 요금을 아낀다
   }), { headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
-}
+};

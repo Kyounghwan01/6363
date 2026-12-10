@@ -1,0 +1,9 @@
+[build]
+  publish = "cup"
+
+# 첫 화면 = Claude 채점 페이지 (cup/index.html은 GitHub Pages용 브라우저 채점기)
+[[redirects]]
+  from = "/"
+  to = "/claude.html"
+  status = 200
+  force = true
