@@ -7,14 +7,18 @@ import Anthropic from '@anthropic-ai/sdk';
 export const config = { path: '/api/grade', method: 'POST', rateLimit: { windowLimit: 10, windowSize: 60, aggregateBy: ['ip', 'domain'] } };
 
 // cup/claude.html의 PROMPT와 같아야 한다(시험이 확인). 브라우저에서 받으면 아무 질문이나 보내는 데 악용될 수 있어 서버에도 둔다
-const PROMPT = `The photo should show a tower of paper cups. A complete tower has 9 rows with 1, 1, 1, 2, 3, 4, 5, 6, 7 cups from top to bottom (30 cups). Report what is really in this photo. People build it wrong: colors can be in any order, any cup can be upside down, cups can be missing. Never fill in what a regular pattern would suggest; look at every cup separately.
+const PROMPT = `The photo should show a tower of paper cups. A complete tower has 8 rows with 1, 1, 1, 3, 4, 5, 6, 7 cups from top to bottom (28 cups). Its shape, from the bottom up:
+- Rows 8, 7 and 6 (7, 6 and 5 cups) are stacked like a normal pyramid.
+- Two side columns, each two cups high, stand on the leftmost and the rightmost cup of row 6. Between them is a center pyramid: two cups side by side, then one cup on those two, then three more single cups straight up.
+- So row 5 = left column's lower cup, center-left, center-right, right column's lower cup. Row 4 = left column's upper cup, center, right column's upper cup. Rows 3, 2 and 1 are the single cups in the center, row 1 at the very top.
+Report what is really in this photo. People build it wrong: colors can be in any order, any cup can be upside down, cups can be missing. Never fill in what a regular pattern would suggest; look at every cup separately. Ignore cups that are not part of the tower, such as spare cups lying on the table or still in their wrapping.
 
 For each row from top to bottom, list its cups from left to right. Each cup is two letters:
-1) color: R = red, G = green, W = white, N = there is no cup in that place, X = a cup of another color. Judge colors relative to the lighting: under warm light a white cup looks cream or yellowish, in shade it looks gray.
-2) direction: D = the wide end is at the bottom (outline gets wider downward), U = the wide end is at the top (outline gets narrower downward). Compare the cup's width at its own top edge and its own bottom edge.
+1) color: R = red (it can look pink or crimson), G = green, W = white, N = there is no cup in that place, X = a cup of another color. Judge colors relative to the lighting: under warm light a white cup looks cream or yellowish, in shade it looks gray, and next to a red or green cup it can pick up a tint. Ignore the rim, which is white on every cup.
+2) direction: D = the wide end is at the bottom (outline gets wider downward), U = the wide end is at the top (outline gets narrower downward). Compare the cup's width at its own top edge and its own bottom edge. The wide end also has a thick rolled rim.
 
 Reply with only JSON. If you can see any stack of cups, report it, even when it is incomplete, far away, blurry, tilted, partly cut off or on a busy background: work out from the overall shape which row is which, and put N in places you find no cup. Only if the photo has no stacked cups at all: {"found":false}
-Otherwise, with exactly 9 rows of 1, 1, 1, 2, 3, 4, 5, 6, 7 entries: {"found":true,"rows":[["WD"],["WU"],["GD"],["RD","RD"],...]}`;
+Otherwise, with exactly 8 rows of 1, 1, 1, 3, 4, 5, 6, 7 entries: {"found":true,"rows":[["WD"],["WU"],["GD"],["RD","RD","RD"],...]}`;
 
 const SCHEMA = {
   type: 'object', additionalProperties: false, required: ['found', 'rows'],

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>컵 쌓기 채점</title>
-<meta name="claude:search" content="컵 쌓기 채점 페이지. 빨강·초록·흰색 종이컵 30개로 쌓은 탑을 사진으로 찍으면 Claude가 컵마다 색과 뒤집힌 방향을 읽어 30점 만점으로 점수를 낸다. 노란 바탕에 컵 탑 그림이 있고, 잘못 읽힌 컵은 탭해서 고친다. 컵 스태킹 채점기.">
+<meta name="claude:search" content="컵 쌓기 채점 페이지. 빨강·초록·흰색 종이컵 28개로 쌓은 탑을 사진으로 찍으면 Claude가 컵마다 색과 뒤집힌 방향을 읽어 28점 만점으로 점수를 낸다. 노란 바탕에 컵 탑 그림이 있고, 잘못 읽힌 컵은 탭해서 고친다. 컵 스태킹 채점기.">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Jua&display=swap">
 <style>
@@ -158,7 +158,7 @@
 </header>
 
 <main class="view">
-  <svg class="tower" id="tower" viewBox="-350 -364 700 936" preserveAspectRatio="xMidYMax meet"></svg>
+  <svg class="tower" id="tower" viewBox="-350 -364 700 832" preserveAspectRatio="xMidYMax meet"></svg>
   <img id="photo" alt="채점할 사진">
 </main>
 
@@ -188,22 +188,28 @@
 <script>
 {
 // 정답 (위→아래, 왼→오). R=빨강 G=초록 W=흰색
-const ANS = ['R', 'G', 'R', 'WG', 'GRW', 'RWWG', 'WGRGR', 'GRWRGW', 'RWGGWRW'];
+const ANS = ['G', 'R', 'W', 'GRW', 'WGWR', 'RWGRG', 'GWRGWR', 'WRGWRGW'];
+// 피라미드 모양이 아닌 줄의 컵 가로 위치 (가운데가 0, 컵 하나 폭이 1). 양옆 기둥이 있는 4·5번째 줄
+const X = { 3: [-2, 0, 2], 4: [-2, -.5, .5, 2] };
 // 뒤집어야(넓은 쪽이 위) 하는 컵 번호. 맨 위가 0번
-const FLIPPED = [1];
+const FLIPPED = [0, 2, 6, 9];
 
 // Claude에게 보내는 지시문. 정답을 알려주면 정답대로 봤다고 할 수 있어서 일부러 넣지 않는다
-const PROMPT = `The photo should show a tower of paper cups. A complete tower has 9 rows with 1, 1, 1, 2, 3, 4, 5, 6, 7 cups from top to bottom (30 cups). Report what is really in this photo. People build it wrong: colors can be in any order, any cup can be upside down, cups can be missing. Never fill in what a regular pattern would suggest; look at every cup separately.
+const PROMPT = `The photo should show a tower of paper cups. A complete tower has 8 rows with 1, 1, 1, 3, 4, 5, 6, 7 cups from top to bottom (28 cups). Its shape, from the bottom up:
+- Rows 8, 7 and 6 (7, 6 and 5 cups) are stacked like a normal pyramid.
+- Two side columns, each two cups high, stand on the leftmost and the rightmost cup of row 6. Between them is a center pyramid: two cups side by side, then one cup on those two, then three more single cups straight up.
+- So row 5 = left column's lower cup, center-left, center-right, right column's lower cup. Row 4 = left column's upper cup, center, right column's upper cup. Rows 3, 2 and 1 are the single cups in the center, row 1 at the very top.
+Report what is really in this photo. People build it wrong: colors can be in any order, any cup can be upside down, cups can be missing. Never fill in what a regular pattern would suggest; look at every cup separately. Ignore cups that are not part of the tower, such as spare cups lying on the table or still in their wrapping.
 
 For each row from top to bottom, list its cups from left to right. Each cup is two letters:
-1) color: R = red, G = green, W = white, N = there is no cup in that place, X = a cup of another color. Judge colors relative to the lighting: under warm light a white cup looks cream or yellowish, in shade it looks gray.
-2) direction: D = the wide end is at the bottom (outline gets wider downward), U = the wide end is at the top (outline gets narrower downward). Compare the cup's width at its own top edge and its own bottom edge.
+1) color: R = red (it can look pink or crimson), G = green, W = white, N = there is no cup in that place, X = a cup of another color. Judge colors relative to the lighting: under warm light a white cup looks cream or yellowish, in shade it looks gray, and next to a red or green cup it can pick up a tint. Ignore the rim, which is white on every cup.
+2) direction: D = the wide end is at the bottom (outline gets wider downward), U = the wide end is at the top (outline gets narrower downward). Compare the cup's width at its own top edge and its own bottom edge. The wide end also has a thick rolled rim.
 
 Reply with only JSON. If you can see any stack of cups, report it, even when it is incomplete, far away, blurry, tilted, partly cut off or on a busy background: work out from the overall shape which row is which, and put N in places you find no cup. Only if the photo has no stacked cups at all: {"found":false}
-Otherwise, with exactly 9 rows of 1, 1, 1, 2, 3, 4, 5, 6, 7 entries: {"found":true,"rows":[["WD"],["WU"],["GD"],["RD","RD"],...]}`;
+Otherwise, with exactly 8 rows of 1, 1, 1, 3, 4, 5, 6, 7 entries: {"found":true,"rows":[["WD"],["WU"],["GD"],["RD","RD","RD"],...]}`;
 
 const $ = id => document.getElementById(id);
-const cups = ANS.flatMap((row, j) => [...row].map((a, i) => ({ row: j, i, a, m: row[row.length - 1 - i], x: (i - (row.length - 1) / 2) * 100, y: (j - 3) * 104 })));
+const cups = ANS.flatMap((row, j) => [...row].map((a, i) => ({ row: j, i, a, m: row[row.length - 1 - i], x: (X[j]?.[i] ?? i - (row.length - 1) / 2) * 100, y: (j - 3) * 104 })));
 const START_MSG = '탑 전체가 나오게 정면에서 찍으면 Claude가 채점해요.';
 const NAME = { R: '빨강', G: '초록', W: '흰색', N: '컵 없음', X: '다른 색' };
 const NEXT = { R: 'G', G: 'W', W: 'N', N: 'R', X: 'R' };
@@ -224,7 +230,7 @@ const ERROR = {
 ERROR.invalid_json = ERROR.misread;
 ERROR.image_rejected = ERROR.bad_photo;
 
-let blob = null, reads = null, ctl = null, clock = 0; // reads: 컵 30개의 {c: 색, f: 뒤집힘}
+let blob = null, reads = null, ctl = null, clock = 0; // reads: 컵마다 {c: 색, f: 뒤집힘}
 // 연결 상태: wait, ok, server(채점 서버가 보여 준 페이지), 또는 ERROR의 코드. outside = GitHub Pages나 로컬 파일로 열림
 let link = window.claude?.use ? 'wait' : location.protocol === 'file:' || location.hostname.endsWith('github.io') ? 'outside' : 'server';
 const askClaude = (async () => {
@@ -280,7 +286,7 @@ function showResult() {
   tower((_, i) => ({ ...reads[i], bad: bad[i] }), true);
 }
 
-// Claude의 답 { found, rows: [["RD"], ...] } → 컵 30개. 모양이 안 맞으면 misread
+// Claude의 답 { found, rows: [["RD"], ...] } → 컵 목록. 모양이 안 맞으면 misread
 function parse(answer) {
   if (answer?.found === false) throw { code: 'no_tower' };
   const rows = answer?.rows;
@@ -308,9 +314,9 @@ async function analyze() {
     if (my.signal.aborted) return;
     if (answer?.error) throw { code: answer.error };
     reads = parse(answer);
-    // 조 정보를 적고 있었으면 화면을 바꾸지 않고, 다 적은 뒤 버튼으로 넘어가게 한다
-    if ($('draft').contains(document.activeElement) || [...$('draft').elements].some(input => input.value)) {
-      show('ready', '채점이 끝났어요', '다 적었으면 결과를 확인하세요.');
+    // 채점이 빨리 끝나도 조 정보를 적을 수 있게, 버튼을 눌러야 결과로 넘어간다
+    if (link === 'server') {
+      show('ready', '채점이 끝났어요', '조 정보를 적고 결과를 확인하세요.');
       $('next').disabled = false;
     } else showResult();
   } catch (e) {
