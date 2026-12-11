@@ -270,7 +270,7 @@ function tower(state, tappable) {
 
 function showStart() {
   show('start', '', { wait: START_MSG + '\nClaude 연결 중…', ok: START_MSG + '\nClaude 연결됨', server: START_MSG }[link] ?? ERROR[link]);
-  tower((_, i) => ({ c: 'W', f: FLIPPED.includes(i) }));
+  tower((cup, i) => ({ c: cup.a, f: FLIPPED.includes(i) })); // 정답 그림
 }
 
 function showResult() {
